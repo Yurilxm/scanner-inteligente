@@ -1,6 +1,30 @@
 # Changelog
 
-Mudanças da branch `fix/extracao-e-dados` em relação à `main`, agrupadas por área. Os números de testes indicam o total que passava em cada etapa; hoje são **297 testes** (50 suítes), com lint e typecheck limpos e `expo-doctor` 20/20.
+Mudanças da branch `fix/extracao-e-dados` em relação à `main`, agrupadas por área. Os números de testes indicam o total que passava em cada etapa; hoje são **323 testes** (62 suítes), com lint e typecheck limpos e `expo-doctor` 19/20 (27 pacotes em patch/minor desatualizados, não quebram).
+
+## Versão 1.2 (Dez 2026) — Correções de infraestrutura, testes e lint
+
+### GitHub Actions / Supabase Keepalive
+- **Workflow corrigido** (`.github/workflows/supabase-keepalive.yml`): agora usa secrets `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` do GitHub e chama a **função RPC `keepalive()`** via `POST /rest/v1/rpc/keepalive`. Antes usava URL hardcoded incorreta e consultava tabela inexistente.
+- Roda a cada 3 dias (12h UTC) + manual; mantém o projeto Supabase gratuito ativo (pausa após 7 dias sem uso).
+
+### Dependências
+- **Expo SDK 58 atualizado**: 27 pacotes para versões compatíveis (`~58.0.x`/`~58.1.x`), React Native `0.88.1`.
+- Scripts de instalação aprovados: `@parcel/watcher`, `unrs-resolver`.
+
+### Testes
+- **Teste `notifications_settings` corrigido**: mocka `Date.now` para `2026-12-01T12:00:00Z`, garantindo determinismo (antes falhava por usar data real próxima ao vencimento).
+- **323/323 testes passam** (62 suítes).
+
+### Lint e TypeScript
+- **Warnings zerados**: removidas variáveis não usadas em 6 arquivos (`_layout.tsx`, `detalhes.tsx`, `index.tsx`, `meu-perfil.tsx`, `onboarding.tsx`, `theme.ts`).
+- **BOM UTF-8 removido** de `src/constants/theme.ts` (causava warning `unicode-bom`).
+- `CustomModal` duplicado removido em `meu-perfil.tsx`.
+- TypeScript strict: `tsc --noEmit` passa sem erros.
+
+---
+
+## Versão 1.1 (Nov 2026) — Recorrência, ferramentas de dev e UX
 
 ## Versão 1.1 (Nov 2026) — Recorrência, ferramentas de dev e UX
 
