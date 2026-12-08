@@ -15,6 +15,18 @@ jest.mock('../src/db/database', () => ({
 // Lembretes usam os ajustes do app (perfil único), não os da gaveta
 jest.mock('../src/utils/perfil', () => ({ appSetting: jest.fn() }));
 
+// Mock Date.now para testes determinísticos
+const MOCK_NOW = new Date('2026-12-01T12:00:00.000Z').getTime(); // 1 dez 2026
+const originalDateNow = Date.now;
+
+beforeAll(() => {
+  Date.now = jest.fn(() => MOCK_NOW);
+});
+
+afterAll(() => {
+  Date.now = originalDateNow;
+});
+
 describe('QA Senior - Configuracoes de Notificacao', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -27,9 +39,10 @@ describe('QA Senior - Configuracoes de Notificacao', () => {
       return key === 'notifications_enabled' ? 'true' : '';
     });
 
-    // Vencimento no futuro
+    // Vencimento no futuro (10 dez 2026), mock now = 1 dez 2026
+    // daysBefore=5 => reminder em 5 dez (1 notificação)
     await scheduleDueDateReminder('123', 'ENEL', '2026-12-10');
-    
+
     // Deve ter agendado apenas 1 notificacao
     expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
     // O perfil vai junto, para a tela de lembretes separar os perfis
@@ -43,8 +56,9 @@ describe('QA Senior - Configuracoes de Notificacao', () => {
       return key === 'notifications_enabled' ? 'true' : '';
     });
 
+    // Vencimento 10 dez, mock now = 1 dez, daysBefore=3 => dias 7, 8, 9 (3 notificações)
     await scheduleDueDateReminder('123', 'ENEL', '2026-12-10');
-    
+
     // Se sao 3 dias, deve agendar no dia 7, 8 e 9 (3 notificacoes)
     expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(3);
   });
@@ -58,7 +72,7 @@ describe('QA Senior - Configuracoes de Notificacao', () => {
 
     // Vencimento no passado
     await scheduleDueDateReminder('123', 'ENEL', '2020-01-01');
-    
+
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
   });
 });

@@ -6,18 +6,15 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ScannerBackground } from '../components/ScannerBackground';
 import { ProfileAvatar } from '../components/ProfileAvatar';
-import { PinPad } from '../components/PinPad';
 import { makeStyles, useTheme } from '../theme';
 import { APP_NAME } from '../constants';
 import { getCurrentProfile } from '../db/database';
 import { Profile, canEdit, getProfile, listProfiles } from '../db/profiles';
 import { ROLE_LABELS } from '../sync/roles';
-import { getPerfil, appSetting } from '../utils/perfil';
 import { AccountBadge } from '../components/AccountBadge';
 import { loadAccount } from '../sync/loadAccount';
 import type { LocalAccountStatus } from '../sync/account';
 import { accountBadgeState } from '../sync/badge';
-import * as LocalAuthentication from 'expo-local-authentication';
 import { scheduleAllSync } from '../sync/schedule';
 import { countReviewEntries } from '../sync/review';
 

@@ -84,12 +84,12 @@ export default function DetalhesScreen() {
       const newUri = FileSystem.documentDirectory + 'fotos/' + Date.now() + '.jpg';
       await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory + 'fotos/', { intermediates: true });
       await FileSystem.copyAsync({ from: result.assets[0].uri, to: newUri });
-      
+
       // Atualiza no banco
       updateDocument(doc.id, newUri, doc.ocrText || '', doc, doc.paymentDate, doc.observacao);
       setDoc({ ...doc, imageUri: newUri });
       setToastMsg('Foto adicionada!');
-    } catch (e) {
+    } catch {
       Alert.alert('Erro', 'Nao foi possivel salvar a foto.');
     }
   };

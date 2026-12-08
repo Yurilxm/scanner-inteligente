@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View, Text, TextInput, Pressable, KeyboardAvoidingView, Platform, Alert, ScrollView } from 'react-native';
+import { View, Text, TextInput, Pressable, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -33,7 +33,7 @@ export default function OnboardingScreen() {
       setLoading(true);
       const session = await signInWithGoogle();
       if (session) setStep('profile');
-    } catch (e) {
+    } catch {
       setModal({ title: 'Erro', msg: 'Não foi possível conectar ao Google.' });
     } finally {
       setLoading(false);

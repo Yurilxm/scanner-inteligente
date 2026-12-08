@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View, Text, Pressable, ScrollView, TextInput, KeyboardAvoidingView, Platform, Alert, Image } from 'react-native';
+import { View, Text, Pressable, ScrollView, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -250,16 +250,6 @@ export default function MeuPerfilScreen() {
         isDestructive
         onConfirm={() => { setAppSettingValue('use_biometrics', 'false'); setUseBio(false); setModal(null); }}
         onCancel={() => setModal(null)}
-      />
-
-      <CustomModal
-        visible={showExitModal}
-        title="Alterações não salvas"
-        message="Você tem alterações que não foram salvas. Deseja salvar antes de sair?"
-        confirmText="Salvar"
-        cancelText="Sair sem salvar"
-        onConfirm={() => { save(); setShowExitModal(false); }}
-        onCancel={() => { setShowExitModal(false); router.back(); }}
       />
 
       <CustomModal

@@ -171,7 +171,6 @@ export default function RootLayout() {
 }
 
 const useStyles = () => {
-  const theme = useTheme();
   return StyleSheet.create({
     lockContent: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 8 },
   });

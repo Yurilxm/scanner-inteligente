@@ -1,4 +1,4 @@
-﻿// Shim de retrocompatibilidade: as telas ainda importam "Theme" de aqui.
+// Shim de retrocompatibilidade: as telas ainda importam "Theme" de aqui.
 // O tema real (com troca de paleta) esta em src/theme.
 import { THEMES, DEFAULT_THEME } from '../theme';
 
