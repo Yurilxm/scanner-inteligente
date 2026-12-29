@@ -1,7 +1,7 @@
 // Liga um perfil a um cofre e sincroniza contas, pagamentos, aprendizado e fotos.
 import * as ExpoCrypto from 'expo-crypto';
 import {
-  commitSync, documentExistsInProfile, getCurrentProfile, getProfileSettings, loadSyncSnapshot, resetSyncState, setProfileSettings,
+  commitSync, documentExistsInProfile, getCurrentProfile, getProfileSettings, isPhotoInUse, loadSyncSnapshot, resetSyncState, setProfileSettings,
 } from '../db/database';
 import {
   PROFILE_COLORS, Profile, createProfile, getProfile, linkProfileVault, listProfiles, unlinkProfileVault, updateProfile,
@@ -199,6 +199,14 @@ async function runProfileRound(profileId: string) {
     photos,
   });
   if (shouldCommit(commit, snapshot.cursor)) commitSync(profileId, commit, snapshot);
+  // Foto trocada: apaga o arquivo que a conta deixou de usar (o antigo ou, se a pessoa trocou no meio, o baixado)
+  for (const uri of report.replacedPhotos) {
+    try {
+      if (!isPhotoInUse(profileId, uri)) await photos.remove(uri);
+    } catch (e) {
+      console.warn('Foto antiga', e);
+    }
+  }
   // Depois de gravar as contas: a fila de revisão confere se cada conta nova já está neste celular
   try {
     await syncMembersAndActivity(profile, vaultId, allKeys(opened.stored), session.user.id);

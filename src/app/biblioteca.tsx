@@ -5,6 +5,7 @@ import { getDocuments, deleteDocumentById, togglePaidStatus, getCurrentProfile, 
 import { generateCSVFile, generatePDFFile, shareFile } from '../utils/export';
 import { cancelDueDateReminders, syncDueDateReminders, scheduleDueDateReminder } from '../utils/notifications';
 import { formatBRL, brDateToISO, isoToBR, maskDateInput, todayISO } from '../utils/format';
+import { dueLabel, dueStatus } from '../utils/due';
 import { File } from 'expo-file-system';
 // getContentUriAsync da API nova é só um stub que lança erro; a implementação está na legacy
 import { getContentUriAsync } from 'expo-file-system/legacy';
@@ -154,11 +155,12 @@ export default function BibliotecaScreen() {
 
     const groups = filtered.reduce((acc, doc) => {
       const key = doc.issuer || 'OUTROS';
-      if (!acc[key]) acc[key] = { count: 0, pending: 0 };
+      if (!acc[key]) acc[key] = { count: 0, pending: 0, overdue: 0 };
       acc[key].count++;
       if (doc.isPaid === 0) acc[key].pending++;
+      if (dueStatus(doc) === 'overdue') acc[key].overdue++;
       return acc;
-    }, {} as Record<string, { count: number, pending: number }>);
+    }, {} as Record<string, { count: number, pending: number, overdue: number }>);
     
     return Object.keys(groups).sort().map(key => ({ issuer: key, ...groups[key] }));
   }, [documents, search]);
@@ -188,7 +190,7 @@ export default function BibliotecaScreen() {
 
   const renderItem = ({ item }: { item: SavedDocument }) => (
     <Pressable
-      style={[styles.card, item.isPaid ? styles.cardPaid : null]}
+      style={[styles.card, item.isPaid ? styles.cardPaid : null, dueStatus(item) === 'overdue' && { borderColor: theme.colors.danger }]}
       onPress={() => router.push({ pathname: '/detalhes', params: { id: item.id } })}
     >
       {item.imageUri ? (
@@ -203,6 +205,7 @@ export default function BibliotecaScreen() {
         <Text style={styles.cardSubtitle}>
           Ref: {item.referenceMonth || '-'} | Venc: {item.dueDate ? item.dueDate.split('-').reverse().join('/') : '-'}
         </Text>
+        {dueLabel(item) && <Text style={styles.cardDue}>{dueLabel(item)}</Text>}
         <Text style={styles.cardValue}>
           {formatBRL(item.totalAmountCents) || 'Sem valor'}
         </Text>
@@ -282,8 +285,11 @@ export default function BibliotecaScreen() {
                   <Text style={styles.issuerCardSubtitle}>{item.count} contas cadastradas</Text>
                 </View>
                 <View style={styles.issuerCardRight}>
-                  {item.pending > 0 && (
-                    <View style={styles.badgePending}><Text style={styles.badgeText}>{item.pending} pendentes</Text></View>
+                  {item.overdue > 0 && (
+                    <View style={styles.badgeOverdue}><Text style={styles.badgeOverdueText}>{item.overdue} {item.overdue === 1 ? 'vencida' : 'vencidas'}</Text></View>
+                  )}
+                  {item.pending > item.overdue && (
+                    <View style={styles.badgePending}><Text style={styles.badgeText}>{item.pending - item.overdue} {item.pending - item.overdue === 1 ? 'pendente' : 'pendentes'}</Text></View>
                   )}
                   <MaterialCommunityIcons name="chevron-right" size={24} color={theme.colors.primary} />
                 </View>
@@ -433,6 +439,9 @@ const useStyles = makeStyles(theme => ({
   issuerCardRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   badgePending: { backgroundColor: theme.colors.warningSoft, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
   badgeText: { color: theme.colors.warning, fontSize: 12, fontFamily: theme.fonts.medium },
+  badgeOverdue: { borderWidth: 1, borderColor: theme.colors.danger, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  badgeOverdueText: { color: theme.colors.danger, fontSize: 12, fontFamily: theme.fonts.bold },
+  cardDue: { color: theme.colors.danger, fontSize: 13, fontFamily: theme.fonts.bold, marginTop: 4 },
   sectionHeader: { paddingVertical: 8 },
   sectionTitle: { color: theme.colors.primary, fontSize: 18, fontFamily: theme.fonts.bold, letterSpacing: 1 },
   emptyText: { textAlign: 'center', marginTop: 40, color: theme.colors.textSecondary, fontFamily: theme.fonts.regular },

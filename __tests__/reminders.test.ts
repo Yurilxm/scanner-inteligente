@@ -39,18 +39,18 @@ describe('scheduleDueDateReminder (janela de agendamento)', () => {
     jest.restoreAllMocks();
   });
 
-  it('once com janela no futuro: agenda 1', async () => {
+  it('once com janela no futuro: agenda o antecipado e o do dia', async () => {
     // due 2026-11-30, 5 dias antes = 2026-11-25 > hoje (27/10)
     const ok = await scheduleDueDateReminder('doc1', 'Academia', '2026-11-30');
     expect(ok).toBe(true);
-    expect(mockSchedule).toHaveBeenCalledTimes(1);
+    expect(mockSchedule.mock.calls.map(c => c[0].trigger.date.getDate())).toEqual([25, 30]);
   });
 
-  it('once com janela ja passada mas vencimento futuro: catch-up agenda 1', async () => {
+  it('once com janela ja passada mas vencimento futuro: catch-up e o do dia', async () => {
     // due 2026-10-30, 5 dias antes = 2026-10-25 < hoje (27/10). Catch-up = 28/10 9h.
     const ok = await scheduleDueDateReminder('doc1', 'Academia', '2026-10-30');
     expect(ok).toBe(true);
-    expect(mockSchedule).toHaveBeenCalledTimes(1);
+    expect(mockSchedule).toHaveBeenCalledTimes(2);
   });
 
   it('vencimento no passado: nao agenda e retorna false', async () => {
@@ -79,10 +79,10 @@ describe('scheduleDueDateReminder (janela de agendamento)', () => {
       if (key === 'notification_frequency') return 'daily';
       return '';
     });
-    // due 2026-11-30, daily de 25/11 a 29/11 (todos futuros)
+    // due 2026-11-30, daily de 25/11 a 29/11 (todos futuros) + o dia 30
     const ok = await scheduleDueDateReminder('doc1', 'Academia', '2026-11-30');
     expect(ok).toBe(true);
-    expect(mockSchedule).toHaveBeenCalledTimes(5);
+    expect(mockSchedule).toHaveBeenCalledTimes(6);
   });
 
   it('daily com todos os dias passados mas vencimento futuro: catch-up agenda 1', async () => {
@@ -98,5 +98,16 @@ describe('scheduleDueDateReminder (janela de agendamento)', () => {
     const ok = await scheduleDueDateReminder('doc1', 'Academia', '2026-10-30');
     expect(ok).toBe(true);
     expect(mockSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it('vence hoje, antes das 9h: um aviso só, dizendo que é hoje', async () => {
+    expect(await scheduleDueDateReminder('doc1', 'Academia', '2026-10-27')).toBe(true);
+    expect(mockSchedule).toHaveBeenCalledTimes(1);
+    expect(mockSchedule.mock.calls[0][0].content.body).toContain('vence hoje');
+  });
+
+  it('vence hoje, depois das 9h: não há mais o que agendar', async () => {
+    jest.setSystemTime(new Date('2026-10-27T10:00:00'));
+    expect(await scheduleDueDateReminder('doc1', 'Academia', '2026-10-27')).toBe(false);
   });
 });

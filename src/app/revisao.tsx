@@ -5,7 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ZoomableImage } from '../components/ZoomableImage';
 import { router, useLocalSearchParams } from 'expo-router';
 import { File } from 'expo-file-system';
-import { saveDocument, updateDocument, getLearnedCategories, duplicateDocumentForNextMonth, getDocumentById } from '../db/database';
+import { saveDocument, updateDocument, getLearnedCategories, duplicateDocumentForNextMonth, findDuplicateBoleto, getDocumentById, DuplicateBoleto } from '../db/database';
 import { appSetting } from '../utils/perfil';
 import { scheduleActiveSync } from '../sync/schedule';
 import { useDocument } from '../context/DocumentContext';
@@ -53,6 +53,7 @@ export default function RevisaoScreen() {
   const [editObservacao, setEditObservacao] = useState(saved?.observacao || '');
   const [createNextMonth, setCreateNextMonth] = useState(false);
   const [reclassifyVisible, setReclassifyVisible] = useState(false);
+  const [duplicate, setDuplicate] = useState<DuplicateBoleto | null>(null);
 
   useEffect(() => {
     const onBackPress = () => {
@@ -148,7 +149,7 @@ export default function RevisaoScreen() {
     router.replace('/biblioteca');
   };
 
-  const onSave = async () => {
+  const onSave = async (allowDuplicate = false) => {
     if (!fields || isSaving) return;
 
     // Sincroniza o estado local de volta para o Contexto (se o usuario editou)
@@ -174,6 +175,15 @@ export default function RevisaoScreen() {
     if (editPaymentDate.trim() && !paymentDateIso) {
       Alert.alert('Data de pagamento invalida', 'Informe a data no formato DD/MM/AAAA');
       return;
+    }
+
+    // Conta nova com a mesma linha digitável de outra já salva: avisa, mas quem decide é a pessoa
+    if (!editId && !allowDuplicate) {
+      const existing = findDuplicateBoleto(finalFields.boletoLine);
+      if (existing) {
+        setDuplicate(existing);
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -393,7 +403,7 @@ export default function RevisaoScreen() {
         <Pressable style={styles.buttonSecondary} onPress={onCancel}>
           <Text style={styles.buttonTextSecondary}>{editId ? 'Cancelar' : 'Descartar'}</Text>
         </Pressable>
-        <Pressable style={styles.button} onPress={onSave} disabled={isLoading || isSaving}>
+        <Pressable style={styles.button} onPress={() => onSave()} disabled={isLoading || isSaving}>
           <Text style={styles.buttonText}>Salvar Documento</Text>
         </Pressable>
       </View>
@@ -412,6 +422,15 @@ export default function RevisaoScreen() {
         />
       )}
 
+      <CustomModal
+        visible={!!duplicate}
+        title="Boleto repetido"
+        message={duplicate ? `Este boleto já está na gaveta "${duplicate.gaveta}": ${duplicate.issuer || 'conta sem emissor'}${duplicate.dueDate ? `, vencimento ${isoToBR(duplicate.dueDate)}` : ''}, ${duplicate.isPaid ? 'já paga' : 'ainda não paga'}. Salvar outra vez?` : ''}
+        confirmText="Salvar mesmo assim"
+        cancelText="Voltar"
+        onConfirm={() => { setDuplicate(null); onSave(true); }}
+        onCancel={() => setDuplicate(null)}
+      />
       <CustomModal
         visible={isSuccessVisible}
         title="Sucesso!"

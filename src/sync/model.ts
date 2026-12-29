@@ -20,6 +20,7 @@ export type DocumentPayload = {
   createdAt: string;
   updatedAt: string;
   hasPhoto: boolean;
+  photoRev?: string; // versão da foto na nuvem (ver photoRevision); ausente = foto enviada antes de existir troca
 };
 
 export type PaymentPayload = {
@@ -95,7 +96,24 @@ export type SyncSnapshot = {
   learned: SyncLearned[];
   photoDue: Record<string, string>;
   photoHave: Record<string, string>;
+  /** Fotos escolhidas neste celular e ainda não enviadas, com a versão de cada uma */
+  photoNew?: Record<string, string>;
 };
+
+// Versão de uma foto: "r:" + data da troca. Valores sem o "r:" vêm de versões do app em que a foto
+// nunca mudava; qualquer versão nova vale mais que eles.
+export function photoRevision(at: string): string {
+  return `r:${at}`;
+}
+
+export function isPhotoRevision(rev: string | undefined): rev is string {
+  return !!rev?.startsWith('r:');
+}
+
+export function isNewerPhoto(rev: string | undefined, than: string | undefined): boolean {
+  if (!isPhotoRevision(rev)) return false;
+  return !isPhotoRevision(than) || isAfter(rev.slice(2), than.slice(2));
+}
 
 export const EMPTY_CURSOR = '1970-01-01T00:00:00.000Z';
 
@@ -161,6 +179,8 @@ export type SyncReport = {
   photosUp: number;
   photosDown: number;
   reminders: ReminderRefresh[];
+  /** Arquivos envolvidos numa troca de foto: o que a conta não usar mais deve ser apagado do celular */
+  replacedPhotos: string[];
 };
 
 export type Incoming =
@@ -217,6 +237,7 @@ function copySnapshot(snapshot: SyncSnapshot): SyncSnapshot {
     learned: snapshot.learned.map(d => ({ ...d })),
     photoDue: { ...snapshot.photoDue },
     photoHave: { ...snapshot.photoHave },
+    photoNew: { ...snapshot.photoNew },
   };
 }
 
@@ -304,11 +325,17 @@ export function applyIncoming(snapshot: SyncSnapshot, incoming: Incoming[]): App
         fillContent(doc, row.content);
         doc.contentDirty = false;
         if (created) docs.set(doc.id, doc);
-        if (row.content.hasPhoto) next.photoDue[doc.id] = row.content.updatedAt;
-        else delete next.photoDue[doc.id];
+        if (row.content.hasPhoto) {
+          if (!isPhotoRevision(next.photoDue[doc.id])) next.photoDue[doc.id] = row.content.updatedAt;
+        } else delete next.photoDue[doc.id];
         contents.push(contentWrite(doc, null));
         reminders.set(doc.id, reminderOf(doc));
         pulled += 1;
+      }
+      // A foto tem versão própria: a troca chega mesmo que o texto daqui seja mais novo ou igual
+      if (!row.deleted && row.content.hasPhoto && !docs.get(row.id)?.deletedAt
+        && isNewerPhoto(row.content.photoRev, next.photoDue[row.id])) {
+        next.photoDue[row.id] = row.content.photoRev!;
       }
     } else if (row.kind === 'payment') {
       const local = docs.get(row.id);
@@ -444,7 +471,7 @@ export type PushPlan = {
 
 export function planPush(snapshot: SyncSnapshot, role: SyncRole): PushPlan {
   const documents = canEditRole(role)
-    ? snapshot.documents.filter(d => d.contentDirty).map(d => ({
+    ? snapshot.documents.filter(d => d.contentDirty || (!d.deletedAt && !!d.imageUri && d.id in (snapshot.photoNew ?? {}))).map(d => ({
       id: d.id,
       deleted: !!d.deletedAt,
       content: d.deletedAt ? null : contentOf(d, false),
@@ -479,10 +506,14 @@ export function matchProfileForVault(profiles: { id: string; name: string; vault
   return matches.length === 1 ? matches[0].id : null;
 }
 
-// A foto de uma conta nunca muda: baixa só se este celular ainda não tem nenhuma
+// Baixa se este celular não tem foto da conta ou se a da nuvem é mais nova, inclusive
+// que uma escolhida aqui e ainda não enviada (a troca mais recente vence)
 export function pendingDownloads(snapshot: SyncSnapshot): { id: string; rev: string }[] {
-  return Object.entries(snapshot.photoDue)
-    .filter(([id]) => !(id in snapshot.photoHave) && !snapshot.documents.find(d => d.id === id)?.deletedAt)
+  const { photoDue, photoHave, photoNew = {} } = snapshot;
+  return Object.entries(photoDue)
+    .filter(([id, rev]) => (!(id in photoHave) || isNewerPhoto(rev, photoHave[id]))
+      && (!(id in photoNew) || isNewerPhoto(rev, photoNew[id]))
+      && !snapshot.documents.find(d => d.id === id)?.deletedAt)
     .map(([id, rev]) => ({ id, rev }));
 }
 

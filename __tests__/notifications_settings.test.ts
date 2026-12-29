@@ -32,7 +32,7 @@ describe('QA Senior - Configuracoes de Notificacao', () => {
     jest.clearAllMocks();
   });
 
-  it('deve agendar UMA notificacao se a frequencia for "once"', async () => {
+  it('deve agendar UMA notificacao antecipada e a do dia se a frequencia for "once"', async () => {
     (appSetting as jest.Mock).mockImplementation((key: string) => {
       if (key === 'notification_days_before') return '5';
       if (key === 'notification_frequency') return 'once';
@@ -40,11 +40,10 @@ describe('QA Senior - Configuracoes de Notificacao', () => {
     });
 
     // Vencimento no futuro (10 dez 2026), mock now = 1 dez 2026
-    // daysBefore=5 => reminder em 5 dez (1 notificação)
+    // daysBefore=5 => reminder em 5 dez e no próprio dia 10
     await scheduleDueDateReminder('123', 'ENEL', '2026-12-10');
 
-    // Deve ter agendado apenas 1 notificacao
-    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+    expect((Notifications.scheduleNotificationAsync as jest.Mock).mock.calls.map(c => c[0].trigger.date.getDate())).toEqual([5, 10]);
     // O perfil vai junto, para a tela de lembretes separar os perfis
     expect((Notifications.scheduleNotificationAsync as jest.Mock).mock.calls[0][0].content.data).toEqual({ docId: '123', profile: 'yuri' });
   });
@@ -56,11 +55,10 @@ describe('QA Senior - Configuracoes de Notificacao', () => {
       return key === 'notifications_enabled' ? 'true' : '';
     });
 
-    // Vencimento 10 dez, mock now = 1 dez, daysBefore=3 => dias 7, 8, 9 (3 notificações)
+    // Vencimento 10 dez, mock now = 1 dez, daysBefore=3 => dias 7, 8, 9 e no próprio dia 10
     await scheduleDueDateReminder('123', 'ENEL', '2026-12-10');
 
-    // Se sao 3 dias, deve agendar no dia 7, 8 e 9 (3 notificacoes)
-    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(3);
+    expect((Notifications.scheduleNotificationAsync as jest.Mock).mock.calls.map(c => c[0].trigger.date.getDate())).toEqual([7, 8, 9, 10]);
   });
 
   it('deve ignorar notificacoes para datas que ja passaram', async () => {

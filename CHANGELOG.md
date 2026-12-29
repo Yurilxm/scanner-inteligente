@@ -1,6 +1,27 @@
 # Changelog
 
-Mudanças da branch `fix/extracao-e-dados` em relação à `main`, agrupadas por área. Os números de testes indicam o total que passava em cada etapa; hoje são **323 testes** (62 suítes), com lint e typecheck limpos e `expo-doctor` 19/20 (27 pacotes em patch/minor desatualizados, não quebram).
+Mudanças da branch `fix/extracao-e-dados` em relação à `main`, agrupadas por área. Os números de testes indicam o total que passava em cada etapa; hoje são **375 testes** (66 suítes), com lint e typecheck limpos e `expo-doctor` 19/20 (27 pacotes em patch/minor desatualizados, não quebram).
+
+## Versão 1.4 (Dez 2026) — Segurança e vencimentos
+
+### Segurança
+- O PIN volta a ser pedido depois de 2 minutos em segundo plano. Com biometria, o bloqueio continua imediato.
+- A tela de bloqueio passou a ser um Modal: cobre também diálogos e fotos abertos, e o botão voltar não navega por baixo dela.
+
+### Vencimentos
+- Aviso no dia do vencimento, às 9h, além do antecipado. Os lembretes já agendados são refeitos uma vez ao abrir esta versão.
+- Contas vencidas em destaque no início, na biblioteca, nos detalhes, nos lembretes e nas gavetas. A lista de pendentes dos lembretes inclui as gavetas que ficam só no celular.
+
+### Contas
+- "Trocar Foto" nos detalhes. A foto passou a ter versão própria na sincronização (`photoRev`): a troca mais recente vence, e um envio que falhou é refeito e chega a todos.
+- Conta que sai de uma gaveta e volta reenvia a foto.
+- Botões "Copiar código" e "Copiar Pix" nos detalhes.
+- Aviso de boleto repetido pela linha digitável, em todas as gavetas.
+- Quem só visualiza ou paga não vê mais os botões de foto.
+
+### Correções
+- Excluir gaveta: o teclado não cobre mais o botão, e o autocorretor não altera o nome digitado.
+- Acentos corrompidos nos textos para leitores de tela, no aviso de gaveta compartilhada e em mensagens de login.
 
 ## Versão 1.3 (Dez 2026) — Correções críticas da auditoria
 

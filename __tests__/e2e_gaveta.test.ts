@@ -404,7 +404,7 @@ describe('Regressões da auditoria (C4 a C7)', () => {
     expect(copy.id).not.toBe(second.db.getCurrentProfile());
     const reminders = (second.notifications.scheduleNotificationAsync as jest.Mock).mock.calls
       .map(c => c[0].content.data).filter(data => data.docId === id);
-    expect(reminders).toEqual([{ docId: id, profile: copy.id }]);
+    expect(reminders).toEqual([{ docId: id, profile: copy.id }, { docId: id, profile: copy.id }]); // antes e no dia
   });
 
   it('C4: pedidos simultâneos criam um cofre só e nenhuma gaveta repetida', async () => {

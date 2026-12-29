@@ -9,7 +9,7 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "Permita que o Control Radar use a cÃ¢mera para digitalizar documentos."
+        "NSCameraUsageDescription": "Permita que o Control Radar use a câmera para digitalizar documentos."
       }
     },
     "android": {
@@ -61,7 +61,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Permita que o Control use a cÃ¢mera para ler o QR code de convite das listas compartilhadas.",
+          "cameraPermission": "Permita que o Control use a câmera para ler o QR code de convite das listas compartilhadas.",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
         }

@@ -10,11 +10,12 @@ import { MembersModal } from '../components/MembersModal';
 import { makeStyles, useTheme } from '../theme';
 import { Profile, listProfiles } from '../db/profiles';
 import { countProfileDocuments, getCurrentProfile, getProfileSettings } from '../db/database';
+import { dueSummary } from '../utils/due';
 import { switchProfile } from '../utils/profileManager';
 import { GAVETA_MEMBERS_SETTING, GAVETA_OWNER_SETTING, GAVETA_SYNC_ERROR_SETTING, ROLE_LABELS, parseCachedMembers, sharedWithText } from '../sync/roles';
 
 // Rota "perfis": lista as gavetas (no código, cada gaveta é um profile)
-type Row = Profile & { summary: string; ownerName: string; sharedWith: string | null; syncError: string };
+type Row = Profile & { summary: string; ownerName: string; sharedWith: string | null; syncError: string; due: string | null };
 
 export default function GavetasScreen() {
   const theme = useTheme();
@@ -31,10 +32,10 @@ export default function GavetasScreen() {
       const settings = getProfileSettings(p.id, { [GAVETA_OWNER_SETTING]: '', [GAVETA_MEMBERS_SETTING]: '[]', [GAVETA_SYNC_ERROR_SETTING]: '' });
       const ownerName = p.role !== 'owner' ? settings[GAVETA_OWNER_SETTING] : '';
       const sharedWith = p.vaultId ? sharedWithText(parseCachedMembers(settings[GAVETA_MEMBERS_SETTING])) : null;
-      const { total, pending: open } = countProfileDocuments(p.id);
+      const { total, pending: open, overdue, dueToday } = countProfileDocuments(p.id);
       const contas = total === 1 ? '1 conta' : `${total} contas`;
       const syncError = p.vaultId ? settings[GAVETA_SYNC_ERROR_SETTING] : '';
-      return { ...p, ownerName, sharedWith, syncError, summary: open > 0 ? `${contas} · ${open} pendente${open > 1 ? 's' : ''}` : contas };
+      return { ...p, ownerName, sharedWith, syncError, due: dueSummary({ overdue, dueToday }), summary: open > 0 ? `${contas} · ${open} pendente${open > 1 ? 's' : ''}` : contas };
     }));
   }, []);
 
@@ -89,6 +90,7 @@ export default function GavetasScreen() {
           <Text style={styles.summary}>
             {isMine && item.vaultId ? 'Na nuvem · ' : ''}{item.summary}
           </Text>
+          {item.due && <Text style={[styles.summary, { color: theme.colors.danger, fontFamily: theme.fonts.bold }]}>{item.due}</Text>}
           {!!item.syncError && (
             <View style={styles.sharedRow}>
               <MaterialCommunityIcons name="alert-circle-outline" size={14} color={theme.colors.warning} />

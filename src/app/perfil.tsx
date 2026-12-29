@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View, Text, Pressable, ScrollView, TextInput, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ScannerBackground } from '../components/ScannerBackground';
 import { ProfileAvatar } from '../components/ProfileAvatar';
@@ -19,6 +19,7 @@ import { ROLE_LABELS } from '../sync/roles';
 // Rota "perfil": criar ou editar uma gaveta (no código, cada gaveta é um profile).
 // Gaveta tem nome, cor e ícone; PIN, tema e lembretes são do perfil da pessoa (meu-perfil).
 export default function EditarGavetaScreen() {
+  const insets = useSafeAreaInsets();
   const theme = useTheme();
   const styles = useStyles();
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -225,7 +226,12 @@ export default function EditarGavetaScreen() {
       </SafeAreaView>
 
       <Modal visible={deleting} transparent animationType="fade" onRequestClose={() => setDeleting(false)}>
-        <View style={styles.overlay}>
+        {/* No alto da tela e com rolagem: o teclado não cobre os botões */}
+        <ScrollView
+          style={styles.overlay}
+          contentContainerStyle={[styles.overlayContent, { paddingTop: insets.top + 24 }]}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.dialog}>
             <MaterialCommunityIcons name="alert-outline" size={32} color={theme.colors.danger} />
             <Text style={styles.dialogTitle}>{`Excluir "${existing?.name}"?`}</Text>
@@ -238,6 +244,10 @@ export default function EditarGavetaScreen() {
               placeholder={existing?.name}
               placeholderTextColor={theme.colors.textSecondary}
               autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              autoComplete="off"
+              accessibilityLabel="Nome da gaveta para confirmar a exclusão"
             />
             <View style={styles.dialogActions}>
               <Pressable style={styles.dialogCancel} onPress={() => setDeleting(false)}>
@@ -252,7 +262,7 @@ export default function EditarGavetaScreen() {
               </Pressable>
             </View>
           </View>
-        </View>
+        </ScrollView>
       </Modal>
 
       <CustomModal
@@ -294,7 +304,8 @@ const useStyles = makeStyles(theme => ({
   deleteButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, padding: 16, marginTop: 12 },
   deleteText: { color: theme.colors.danger, fontFamily: theme.fonts.medium, fontSize: 15 },
 
-  overlay: { flex: 1, backgroundColor: theme.colors.overlay, justifyContent: 'center', padding: 24 },
+  overlay: { flex: 1, backgroundColor: theme.colors.overlay },
+  overlayContent: { flexGrow: 1, justifyContent: 'flex-start', padding: 24 },
   dialog: { backgroundColor: theme.colors.background, borderRadius: 16, padding: 24, borderWidth: 1, borderColor: theme.colors.danger, alignItems: 'stretch' },
   dialogTitle: { color: theme.colors.text, fontFamily: theme.fonts.bold, fontSize: 20, marginTop: 12 },
   dialogText: { color: theme.colors.textSecondary, fontFamily: theme.fonts.regular, fontSize: 14, marginTop: 8, marginBottom: 4, lineHeight: 20 },

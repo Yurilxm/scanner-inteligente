@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { View, Text, Image, Pressable, ScrollView, Modal, TextInput, BackHandler, Alert } from 'react-native';
 import { useLocalSearchParams, router, useNavigation } from 'expo-router';
 import { getCurrentProfile, getDocumentById, deleteDocumentById, moveDocumentToProfile, togglePaidStatus, updateDocumentIssuer, duplicateDocumentForNextMonth, SavedDocument, updateDocumentImage } from '../db/database';
+import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { scheduleActiveSync } from '../sync/schedule';
@@ -17,6 +18,8 @@ import { ZoomableImage } from '../components/ZoomableImage';
 import { cancelDueDateReminders, scheduleDueDateReminder, syncDueDateReminders } from '../utils/notifications';
 import { ReclassifyModal } from '../components/ReclassifyModal';
 import { brDateToISO, formatBRL, isoToBR, maskDateInput, todayISO } from '../utils/format';
+import { dueLabel, dueStatus } from '../utils/due';
+import { AppStateFlag } from '../utils/AppStateFlag';
 import { getDiagnosticsUrl, sendDiagnostics } from '../utils/devDiagnostics';
 import { Profile, canEdit, canPay, listProfiles } from '../db/profiles';
 import { ProfileAvatar } from '../components/ProfileAvatar';
@@ -74,23 +77,39 @@ export default function DetalhesScreen() {
 
   const isPix = doc.documentType === 'PIX';
 
-  // Lazy import: expo-clipboard e modulo NATIVO. Se o APK nao foi rebuildado
-  // apos instalar a dependencia, o import top-level crasharia o detalhes.
-  // Aqui, so falha (com mensagem amigavel) se o usuario tocar em COPIAR.
-  const handleAddPhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, quality: 0.5 });
-    if (result.canceled) return;
+  const isOverdue = dueStatus(doc) === 'overdue';
+  const lateLabel = dueLabel(doc);
+  const boletoDigits = (doc.boletoLine ?? '').replace(/\D/g, '');
+
+  const deletePhotoFile = (uri: string | null) => {
     try {
+      if (!uri) return;
+      const file = new File(uri);
+      if (file.exists) file.delete();
+    } catch {}
+  };
+
+  // Adiciona ou troca a foto; a nova vai para os outros celulares da gaveta
+  const handleAddPhoto = async () => {
+    AppStateFlag.setPickingImage(true); // a galeria é outra tela do Android: não é para bloquear o app
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, quality: 0.5 });
+      if (result.canceled) return;
       const newUri = FileSystem.documentDirectory + 'fotos/' + Date.now() + '.jpg';
       await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory + 'fotos/', { intermediates: true });
       await FileSystem.copyAsync({ from: result.assets[0].uri, to: newUri });
 
-      // Atualiza no banco
+      // Lê do banco: a sincronização pode ter mexido na conta enquanto a galeria estava aberta
+      const previous = getDocumentById(doc.id)?.imageUri ?? null;
       updateDocumentImage(doc.id, newUri);
-      setDoc({ ...doc, imageUri: newUri });
-      setToastMsg('Foto adicionada!');
+      setDoc(getDocumentById(doc.id));
+      deletePhotoFile(previous);
+      scheduleActiveSync();
+      setToastMsg(previous ? 'Foto trocada!' : 'Foto adicionada!');
     } catch {
-      Alert.alert('Erro', 'Nao foi possivel salvar a foto.');
+      Alert.alert('Erro', 'Não foi possível salvar a foto.');
+    } finally {
+      AppStateFlag.setPickingImage(false);
     }
   };
 
@@ -99,25 +118,20 @@ export default function DetalhesScreen() {
   };
 
   const confirmRemovePhoto = () => {
-    try {
-      if (doc.imageUri) {
-        const file = new File(doc.imageUri);
-        if (file.exists) file.delete();
-      }
-    } catch {}
+    deletePhotoFile(doc.imageUri);
     updateDocumentImage(doc.id, '');
+    scheduleActiveSync();
     setDoc({ ...doc, imageUri: '' });
     setToastMsg('Foto removida.');
     setRemovePhotoVisible(false);
   };
 
-  const copyPixKey = async (text: string) => {
+  const copyText = async (text: string, done: string) => {
     try {
-      const mod = await import('expo-clipboard');
-      await mod.setStringAsync(text);
-      setToastMsg('A chave Pix foi copiada.');
+      await Clipboard.setStringAsync(text);
+      setToastMsg(done);
     } catch {
-      Alert.alert('Nao foi possivel copiar', 'Atualize o app (novo APK) para usar esta funcao.');
+      Alert.alert('Não foi possível copiar', 'Tente de novo.');
     }
   };
 
@@ -268,18 +282,40 @@ export default function DetalhesScreen() {
                 <Image source={{ uri: doc.imageUri }} style={styles.image} resizeMode="contain" />
                 <Text style={styles.hint}>Toque na imagem para ampliar</Text>
               </Pressable>
-              <Pressable style={{ alignItems: 'center', marginTop: 12, marginBottom: 8 }} onPress={handleRemovePhoto}>
-                <Text style={{ color: theme.colors.danger, fontFamily: theme.fonts.medium, fontSize: 14 }}>
-                  Remover Foto
-                </Text>
-              </Pressable>
+              {canEdit(role) && (
+                <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 32, marginTop: 12, marginBottom: 8 }}>
+                  <Pressable onPress={handleAddPhoto} hitSlop={8}>
+                    <Text style={{ color: theme.colors.primary, fontFamily: theme.fonts.medium, fontSize: 14 }}>Trocar Foto</Text>
+                  </Pressable>
+                  <Pressable onPress={handleRemovePhoto} hitSlop={8}>
+                    <Text style={{ color: theme.colors.danger, fontFamily: theme.fonts.medium, fontSize: 14 }}>Remover Foto</Text>
+                  </Pressable>
+                </View>
+              )}
             </View>
-          ) : (
+          ) : canEdit(role) && (
             <Pressable style={styles.addPhotoBtn} onPress={handleAddPhoto}>
               <MaterialCommunityIcons name="camera-plus" size={32} color={theme.colors.primary} />
               <Text style={styles.addPhotoText}>Adicionar Foto</Text>
             </Pressable>
           )}
+
+          {(boletoDigits || doc.pixKey) ? (
+            <View style={styles.copyRow}>
+              {boletoDigits ? (
+                <Pressable style={styles.copyButton} onPress={() => copyText(boletoDigits, 'O código do boleto foi copiado.')}>
+                  <MaterialCommunityIcons name="barcode" size={20} color={theme.colors.primary} />
+                  <Text style={styles.copyText}>Copiar código</Text>
+                </Pressable>
+              ) : null}
+              {doc.pixKey ? (
+                <Pressable style={styles.copyButton} onPress={() => copyText(doc.pixKey || '', 'A chave Pix foi copiada.')}>
+                  <MaterialCommunityIcons name="content-copy" size={18} color={theme.colors.primary} />
+                  <Text style={styles.copyText}>Copiar Pix</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
           <View style={styles.infoBox}>
             <Text style={styles.label}>Tipo de Documento</Text>
@@ -298,7 +334,9 @@ export default function DetalhesScreen() {
             {!isPix && (
               <>
                 <Text style={styles.label}>Vencimento</Text>
-                <Text style={styles.value}>{isoToBR(doc.dueDate) || '-'}</Text>
+                <Text style={[styles.value, isOverdue && { color: theme.colors.danger }]}>
+                  {isoToBR(doc.dueDate) || '-'}{lateLabel ? ` · ${lateLabel}` : ''}
+                </Text>
               </>
             )}
 
@@ -306,12 +344,7 @@ export default function DetalhesScreen() {
             <Text style={styles.value}>{doc.observacao || '-'}</Text>
             {doc.pixKey ? (
               <>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={styles.label}>Chave Pix</Text>
-                  <Pressable onPress={() => copyPixKey(doc.pixKey || '')}>
-                    <Text style={{ color: theme.colors.primary, fontSize: 13, fontFamily: theme.fonts.bold }}>COPIAR</Text>
-                  </Pressable>
-                </View>
+                <Text style={styles.label}>Chave Pix</Text>
                 <Text style={styles.value}>{doc.pixKey}</Text>
               </>
             ) : null}
@@ -321,8 +354,8 @@ export default function DetalhesScreen() {
             <Text style={styles.value}>{formatBRL(doc.totalAmountCents) || '-'}</Text>
 
             <Text style={styles.label}>Situacao</Text>
-            <Text style={[styles.value, { color: doc.isPaid ? theme.colors.success : theme.colors.warning }]}>
-              {doc.isPaid ? 'PAGO' : 'PENDENTE'}
+            <Text style={[styles.value, { color: doc.isPaid ? theme.colors.success : isOverdue ? theme.colors.danger : theme.colors.warning }]}>
+              {doc.isPaid ? 'PAGO' : isOverdue ? 'VENCIDA' : 'PENDENTE'}
             </Text>
             {doc.isPaid === 1 && doc.paymentDate && (
               <>
@@ -500,6 +533,9 @@ const useStyles = makeStyles(theme => ({
   addPhotoBtn: { height: 150, borderWidth: 1, borderColor: theme.colors.primary, borderRadius: 12, borderStyle: 'dashed', justifyContent: 'center', alignItems: 'center', marginBottom: 16, backgroundColor: theme.colors.panel },
   addPhotoText: { color: theme.colors.primary, fontFamily: theme.fonts.bold, fontSize: 16, marginTop: 8 },
   hint: { textAlign: 'center', color: theme.colors.textSecondary, fontSize: 12, marginTop: 8, fontFamily: theme.fonts.regular },
+  copyRow: { flexDirection: 'row', gap: 12, marginBottom: 16 },
+  copyButton: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.primary, backgroundColor: theme.colors.panel },
+  copyText: { color: theme.colors.primary, fontFamily: theme.fonts.bold, fontSize: 14 },
   infoBox: { backgroundColor: theme.colors.panel, padding: 16, borderRadius: 12, marginTop: 16, borderWidth: 1, borderColor: theme.colors.border },
   label: { color: theme.colors.primary, fontSize: 13, fontFamily: theme.fonts.medium, marginTop: 8 },
   value: { color: theme.colors.text, fontSize: 16, fontFamily: theme.fonts.regular },

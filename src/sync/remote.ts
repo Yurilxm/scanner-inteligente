@@ -151,8 +151,9 @@ export const remote: SyncRemote & SharingRemote & {
     if (error) throw new Error(`Não foi possível enviar as contas: ${error.message}`);
   },
 
-  async getPhoto(vaultId, id) {
-    const { data, error } = await supabase().storage.from('photos').download(photoPath(vaultId, id));
+  async getPhoto(vaultId, id, rev) {
+    const { data, error } = await supabase().storage.from('photos').download(photoPath(vaultId, id),
+      rev ? { cacheNonce: rev.replace(/\D/g, '') } : undefined); // foto trocada tem o mesmo caminho: evita a cópia em cache
     if (error) {
       if (/not found|404/i.test(error.message)) return null;
       throw new Error(`Não foi possível baixar a foto: ${error.message}`);

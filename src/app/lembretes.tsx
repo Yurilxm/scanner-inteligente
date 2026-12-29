@@ -13,7 +13,7 @@ import { getCurrentProfile, getDocumentById, listPendingDocuments, PendingDocume
 import { appSetting } from '../utils/perfil';
 import { listScheduledReminders, scheduleDueDateReminder } from '../utils/notifications';
 import { ReminderItem, remindersForProfile } from '../utils/reminders';
-import { daysUntil, formatBRL, isoToBR, monthShort, relativeDays, timeHHMM } from '../utils/format';
+import { daysUntil, formatBRL, isoToBR, monthShort, relativeDays, timeHHMM, todayISO } from '../utils/format';
 
 function reminderTitle(item: ReminderItem): string {
   if (item.doc) return item.doc.issuer || 'Conta sem emissor';
@@ -46,10 +46,12 @@ export default function LembretesScreen() {
     setItems(result.items);
     setHidden(result.hiddenFromOtherProfiles);
 
-    // Contas pendentes com vencimento futuro mas SEM lembrete agendado
+    // Contas pendentes com vencimento futuro mas SEM lembrete agendado (as vencidas e as de hoje
+    // aparecem em destaque na lista de pendentes)
+    const today = todayISO();
     const scheduledIds = new Set(reminders.map(r => r.docId).filter((x): x is string => !!x));
     const pending = listPendingDocuments(getCurrentProfile());
-    setMissing(pending.filter(d => d.dueDate && !scheduledIds.has(d.id)));
+    setMissing(pending.filter(d => d.dueDate && d.dueDate > today && !scheduledIds.has(d.id)));
   }, []);
 
   useFocusEffect(
@@ -128,7 +130,7 @@ export default function LembretesScreen() {
       <Pressable style={styles.configRow} onPress={() => router.push('/configuracoes')}>
         <MaterialCommunityIcons name="clock-outline" size={18} color={theme.colors.textSecondary} />
         <Text style={styles.configText}>
-          Avisos às 9h, {daysBefore} {daysBefore === 1 ? 'dia' : 'dias'} antes{daily ? ', todo dia até o vencimento' : ''}
+          Avisos às 9h, {daysBefore} {daysBefore === 1 ? 'dia' : 'dias'} antes{daily ? ', todo dia até o vencimento' : ' e no dia do vencimento'}
         </Text>
         <Text style={styles.configLink}>Alterar</Text>
       </Pressable>

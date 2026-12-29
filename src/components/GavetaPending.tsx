@@ -7,15 +7,15 @@ import { getCurrentProfile, listPendingDocuments, type PendingDocument } from '.
 import { listProfiles, type Profile } from '../db/profiles';
 import { switchProfile } from '../utils/profileManager';
 import { formatBRL, isoToBR } from '../utils/format';
+import { dueLabel } from '../utils/due';
 
 type Row = PendingDocument & { profile: Profile };
 
 const MAX_ROWS = 15;
 
-// Contas não pagas das gavetas compartilhadas (na nuvem), da que vence primeiro
+// Contas não pagas de todas as gavetas, da que vence primeiro
 function collect(): Row[] {
   const rows = listProfiles()
-    .filter(p => p.vaultId)
     .flatMap(profile => listPendingDocuments(profile.id).map(doc => ({ ...doc, profile })));
   return rows
     .sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'))
@@ -28,8 +28,8 @@ function dueText(iso: string | null): { text: string; late: boolean } {
   today.setHours(0, 0, 0, 0);
   const due = new Date(`${iso}T00:00:00`);
   const days = Math.round((due.getTime() - today.getTime()) / 86400000);
-  if (days < 0) return { text: `Venceu em ${isoToBR(iso)}`, late: true };
-  if (days === 0) return { text: 'Vence hoje', late: true };
+  const label = dueLabel({ dueDate: iso });
+  if (label) return { text: days < 0 ? `${label} (${isoToBR(iso)})` : label, late: true };
   if (days === 1) return { text: 'Vence amanhã', late: false };
   return { text: `Vence em ${days} dias (${isoToBR(iso)})`, late: false };
 }

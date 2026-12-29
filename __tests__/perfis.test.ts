@@ -24,6 +24,6 @@ describe('Registro de perfis (SQL real)', () => {
   it('conta contas do perfil', () => {
     changeProfile(casaId);
     saveDocument('file:///y1.jpg', '', { documentType: 'BOLETO', issuer: 'ENEL', referenceMonth: null, cnpj: null, cpf: null, totalAmountCents: 100, dueDate: null, boletoLine: null });
-    expect(countProfileDocuments(casaId)).toEqual({ total: 1, pending: 1 });
+    expect(countProfileDocuments(casaId)).toEqual({ total: 1, pending: 1, overdue: 0, dueToday: 0 });
   });
 });

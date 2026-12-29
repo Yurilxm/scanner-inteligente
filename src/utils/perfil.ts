@@ -98,6 +98,17 @@ export function needsAppPin(): boolean {
   return !isUnlocked('__app__') && (getPerfil().hasPin || isBioActive);
 }
 
+// Trocar de app por pouco tempo não pede o PIN de novo; depois disso, pede
+export const LOCK_TOLERANCE_MS = 2 * 60_000;
+
+// Ao voltar para o app: true se é hora de bloquear. Relógio que andou para trás também bloqueia.
+export function relockAfterBackground(since: number, now = Date.now()): boolean {
+  const away = now - since;
+  if (away >= 0 && away < LOCK_TOLERANCE_MS) return false;
+  forgetUnlocked(PIN_ID);
+  return needsAppPin();
+}
+
 // null se deu certo; senão a mensagem para mostrar
 export function tryUnlockApp(pin: string): string | null {
   const hash = getAppSetting(KEY.pinHash, '');

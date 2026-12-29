@@ -89,12 +89,15 @@ export function refreshAllReminders(): Promise<void> {
 
 const BACKFILL_SETTING = 'reminders_backfill';
 
-// Uma vez por celular: cria os lembretes das contas que chegaram pela nuvem antes de o app agendá-los.
-// Não roda a cada abertura: recriaria o aviso de quem escolheu ser avisado uma vez só.
+// Muda quando a regra dos avisos muda, para refazer os que já estavam agendados
+// ('1' = contas vindas da nuvem; '2' = aviso no dia do vencimento)
+const BACKFILL_VERSION = '2';
+
+// Uma vez por celular a cada versão da regra. Não roda a cada abertura: recriaria o aviso de quem escolheu ser avisado uma vez só.
 export async function backfillReminders(): Promise<void> {
-  if (getAppSetting(BACKFILL_SETTING, '') === '1') return;
+  if (getAppSetting(BACKFILL_SETTING, '') === BACKFILL_VERSION) return;
   await refreshAllReminders();
-  setAppSetting(BACKFILL_SETTING, '1');
+  setAppSetting(BACKFILL_SETTING, BACKFILL_VERSION);
 }
 
 // Com mais de uma gaveta, o aviso diz de qual é a conta
@@ -126,6 +129,7 @@ export async function scheduleDueDateReminder(
 
   const scheduled: Date[] = [];
 
+  // "Uma vez" ou "todo dia" vale para os avisos antecipados; o do dia do vencimento vem sempre, no fim
   if (frequency === 'once') {
     const reminderDate = new Date(due);
     reminderDate.setDate(reminderDate.getDate() - daysBefore);
@@ -149,6 +153,11 @@ export async function scheduleDueDateReminder(
     if (catchup.getTime() < due.getTime()) scheduled.push(catchup);
   }
 
+  const dueDayReminder = new Date(year, month - 1, day, 9, 0, 0, 0);
+  if (dueDayReminder.getTime() > Date.now() && !scheduled.some(d => d.getTime() === dueDayReminder.getTime())) {
+    scheduled.push(dueDayReminder);
+  }
+
   if (scheduled.length === 0) return false;
 
   for (const when of scheduled) {
@@ -158,7 +167,7 @@ export async function scheduleDueDateReminder(
     const body = daysLeft === 0
       ? `A conta ${issuer} vence hoje (${dueStr}).`
       : daysLeft === 1
-      ? `A conta ${issuer} vence amanha (${dueStr}).`
+      ? `A conta ${issuer} vence amanhã (${dueStr}).`
       : `Faltam ${daysLeft} dias para o vencimento da conta ${issuer} (${dueStr}).`;
 
     await Notifications.scheduleNotificationAsync({

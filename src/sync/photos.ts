@@ -28,12 +28,13 @@ export const photos: PhotoIO = {
       await FileSystem.deleteAsync(compressed.uri, { idempotent: true });
     }
   },
-  async write(id, bytes) {
+  async write(id, bytes, rev) {
     const dir = `${FileSystem.documentDirectory}scans/`;
     const info = await FileSystem.getInfoAsync(dir);
     if (!info.exists) await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
     const safe = id.replace(/[^a-zA-Z0-9_-]/g, '');
-    const uri = `${dir}nuvem-${safe}.jpg`;
+    // Nome novo a cada versão: com o mesmo nome, a tela continuaria mostrando a foto antiga (cache)
+    const uri = `${dir}nuvem-${safe}-${rev.replace(/\D/g, '')}.jpg`;
     await FileSystem.writeAsStringAsync(uri, encodeBase64(bytes), { encoding: FileSystem.EncodingType.Base64 });
     return uri;
   },

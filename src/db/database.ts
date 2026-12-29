@@ -1,9 +1,9 @@
 import * as SQLite from 'expo-sqlite';
 import { ExtractedFields } from '../types/document';
 import { todayISO } from '../utils/format';
-import { getActiveProfileId, setActiveProfileId } from './profiles';
+import { getActiveProfileId, listProfiles, setActiveProfileId } from './profiles';
 import type { SyncCommit, SyncDocument, SyncLearned, SyncSnapshot } from '../sync/model';
-import { EMPTY_CURSOR, isAfter } from '../sync/model';
+import { EMPTY_CURSOR, isAfter, photoRevision } from '../sync/model';
 
 type Db = SQLite.SQLiteDatabase;
 
@@ -364,13 +364,40 @@ export function setProfileSettings(profileId: string, values: Record<string, str
   });
 }
 
-export function countProfileDocuments(profileId: string): { total: number; pending: number } {
+export function countProfileDocuments(profileId: string): { total: number; pending: number; overdue: number; dueToday: number } {
   return withProfileDb(profileId, target => {
-    const row = target.getFirstSync<{ total: number; pending: number }>(
-      'SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN isPaid = 0 THEN 1 ELSE 0 END), 0) AS pending FROM documents WHERE deletedAt IS NULL'
+    const today = todayISO();
+    const row = target.getFirstSync<{ total: number; pending: number; overdue: number; dueToday: number }>(
+      `SELECT COUNT(*) AS total,
+         COALESCE(SUM(CASE WHEN isPaid = 0 THEN 1 ELSE 0 END), 0) AS pending,
+         COALESCE(SUM(CASE WHEN isPaid = 0 AND dueDate <> '' AND dueDate < ? THEN 1 ELSE 0 END), 0) AS overdue,
+         COALESCE(SUM(CASE WHEN isPaid = 0 AND dueDate = ? THEN 1 ELSE 0 END), 0) AS dueToday
+       FROM documents WHERE deletedAt IS NULL`,
+      today, today,
     );
-    return { total: row?.total ?? 0, pending: row?.pending ?? 0 };
+    return { total: row?.total ?? 0, pending: row?.pending ?? 0, overdue: row?.overdue ?? 0, dueToday: row?.dueToday ?? 0 };
   });
+}
+
+export type DuplicateBoleto = { id: string; issuer: string | null; dueDate: string | null; isPaid: number; gaveta: string };
+
+// Procura, em todas as gavetas deste celular, uma conta com a mesma linha digitável
+export function findDuplicateBoleto(boletoLine: string | null | undefined): DuplicateBoleto | null {
+  const line = (boletoLine ?? '').replace(/\D/g, '');
+  if (line.length < 47) return null;
+  for (const profile of listProfiles()) {
+    const rows = withProfileDb(profile.id, target => target.getAllSync<Omit<DuplicateBoleto, 'gaveta'> & { boletoLine: string }>(
+      'SELECT id, issuer, dueDate, isPaid, boletoLine FROM documents WHERE deletedAt IS NULL AND boletoLine IS NOT NULL'
+    ) ?? []);
+    const found = rows.find(row => row.boletoLine.replace(/\D/g, '') === line);
+    if (found) return { id: found.id, issuer: found.issuer, dueDate: found.dueDate, isPaid: found.isPaid, gaveta: profile.name };
+  }
+  return null;
+}
+
+export function isPhotoInUse(profileId: string, imageUri: string): boolean {
+  return withProfileDb(profileId, target =>
+    !!target.getFirstSync<{ id: string }>('SELECT id FROM documents WHERE imageUri = ? LIMIT 1', imageUri));
 }
 
 // Contas de uma gaveta que ainda merecem lembrete: não pagas e que vencem de hoje em diante
@@ -438,6 +465,8 @@ export function moveDocumentToProfile(id: string, targetProfileId: string): Save
       doc.totalAmountCents, doc.dueDate, doc.boletoLine, doc.ocrText, doc.pixKey ?? null, doc.observacao ?? null, doc.isPaid, doc.paymentDate ?? null,
       doc.createdAt, now, now,
     );
+    // Se a conta já esteve nesta gaveta, a nuvem apagou a foto quando ela saiu: envia de novo
+    if (doc.imageUri) markNewPhoto(target, doc.id, now);
   });
   deleteDocumentById(id);
   return doc;
@@ -474,16 +503,19 @@ export function loadSyncSnapshot(profileId: string): SyncSnapshot {
     const meta = target.getAllSync<{ key: string; value: string }>('SELECT key, value FROM sync_meta') ?? [];
     const photoDue: Record<string, string> = {};
     const photoHave: Record<string, string> = {};
+    const photoNew: Record<string, string> = {};
     let cursor = EMPTY_CURSOR;
     for (const row of meta) {
       if (row.key === 'cursor') cursor = row.value;
       else if (row.key.startsWith('photoDue:')) photoDue[row.key.slice('photoDue:'.length)] = row.value;
       else if (row.key.startsWith('photoHave:')) photoHave[row.key.slice('photoHave:'.length)] = row.value;
+      else if (row.key.startsWith('photoNew:')) photoNew[row.key.slice('photoNew:'.length)] = row.value;
     }
     return {
       cursor,
       photoDue,
       photoHave,
+      photoNew,
       documents: docs.map(d => ({
         ...d,
         imageUri: d.imageUri || '',
@@ -609,6 +641,11 @@ export function commitSync(profileId: string, commit: SyncCommit, snapshot: Sync
       }
       if (commit.cursor) run('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', 'cursor', commit.cursor);
       for (const [key, value] of Object.entries(commit.meta)) {
+        if (key.startsWith('photoNew:')) {
+          // A pessoa pode ter trocado a foto de novo durante a rodada: essa ainda precisa subir
+          run('DELETE FROM sync_meta WHERE key = ? AND value = ?', key, snapshot.photoNew?.[key.slice('photoNew:'.length)] ?? '');
+          continue;
+        }
         if (value === null) run('DELETE FROM sync_meta WHERE key = ?', key);
         else run('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', key, value);
       }
@@ -661,9 +698,18 @@ export function updateDocument(id: string, imageUri: string, ocrText: string, fi
   );
 }
 
-// Troca ou remove só a foto: não mexe nos campos nem no pagamento
+// Marca a foto como nova, para a sincronização enviá-la mesmo que a nuvem já tenha outra
+function markNewPhoto(target: Db, id: string, at: string): void {
+  target.runSync('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', `photoNew:${id}`, photoRevision(at));
+}
+
+// Troca ou remove só a foto: não mexe nos campos nem no pagamento.
+// A troca vai para os outros celulares; a remoção vale só neste.
 export function updateDocumentImage(id: string, imageUri: string): void {
-  db.runSync('UPDATE documents SET imageUri = ?, updatedAt = ?, contentDirty = 1 WHERE id = ?', imageUri, new Date().toISOString(), id);
+  const now = new Date().toISOString();
+  db.runSync('UPDATE documents SET imageUri = ?, updatedAt = ?, contentDirty = 1 WHERE id = ?', imageUri, now, id);
+  if (imageUri) markNewPhoto(db, id, now);
+  else db.runSync('DELETE FROM sync_meta WHERE key = ?', `photoNew:${id}`);
 }
 
 // Cria uma copia da conta para o mes seguinte (ex: Giga Mais de Dezembro)

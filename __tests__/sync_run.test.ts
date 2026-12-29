@@ -416,4 +416,69 @@ describe('correções da revisão', () => {
     const result = await runSync({ snapshot: snapshot([]), role: 'owner', vaultId: VAULT, key, keyVersion: KEY_VERSION, remote, photos: memoryPhotos({}) });
     expect(result.commit.cursor).toBe('2026-10-23T12:30:00.000Z');
   });
+
+  describe('foto trocada', () => {
+    const T1 = 'r:2026-10-23T13:00:00.000Z';
+    const T2 = 'r:2026-10-24T13:00:00.000Z';
+    const base = { role: 'owner' as const, vaultId: VAULT, keyVersion: KEY_VERSION };
+    const have = (rev: string) => ({ photoHave: { c1: rev } });
+    const swapped = (rev = T2) => snapshot(
+      [doc({ id: 'c1', imageUri: 'file://nova.jpg', updatedAt: rev.slice(2), contentDirty: true })], { ...have('antiga'), photoNew: { c1: rev } });
+    const files = () => memoryPhotos({ 'file://nova.jpg': enc.encode('nova') });
+    let key: Uint8Array;
+    let remote: MemoryRemote;
+    beforeEach(() => { key = newVaultKey(); remote = new MemoryRemote(); });
+
+    it('sobe mesmo com outra já na nuvem e chega a quem tinha a antiga, uma vez só', async () => {
+      const sent = await runSync({ ...base, snapshot: swapped(), key, remote, photos: files() });
+      expect(sent.report.photosUp).toBe(1);
+      expect(sent.commit.meta).toMatchObject({ 'photoHave:c1': T2, 'photoNew:c1': null });
+
+      const other = memoryPhotos({});
+      const got = await runSync({ ...base, snapshot: snapshot([doc({ id: 'c1', imageUri: 'file://velha.jpg' })], have('antiga')), key, remote, photos: other });
+      expect(got.report.photosDown).toBe(1);
+      expect(other.written.c1).toEqual(enc.encode('nova'));
+      expect(got.report.replacedPhotos).toEqual(['file://velha.jpg', 'file://scans/nuvem-c1.jpg']);
+
+      const again = await runSync({ ...base, snapshot: snapshot([doc({ id: 'c1', imageUri: 'file://scans/nuvem-c1.jpg', updatedAt: T2.slice(2) })], { ...have(T2), photoDue: { c1: T2 } }), key, remote, photos: other });
+      expect(again.report.photosDown).toBe(0);
+    });
+
+    it('chega mesmo a quem editou a conta depois da troca, sem perder a edição', async () => {
+      await runSync({ ...base, snapshot: swapped(), key, remote, photos: files() });
+      const edited = doc({ id: 'c1', imageUri: 'file://velha.jpg', issuer: 'EDITADA', updatedAt: '2026-10-25T00:00:00.000Z', contentDirty: true });
+      const got = await runSync({ ...base, snapshot: snapshot([edited], have(T1)), key, remote, photos: memoryPhotos({}) });
+      expect(got.report.photosDown).toBe(1);
+      const content = openJson<{ issuer: string; photoRev: string }>(key, remote.rows.find(r => r.kind === 'document')!.ciphertext!, contexts.record(VAULT, 'c1', 'document'));
+      expect(content).toMatchObject({ issuer: 'EDITADA', photoRev: T2 });
+    });
+
+    it('troca dos dois lados: vence a mais recente', async () => {
+      await runSync({ ...base, snapshot: swapped(), key, remote, photos: files() });
+      const older = await runSync({ ...base, snapshot: swapped(T1), key, remote, photos: files() });
+      expect(older.report).toMatchObject({ photosDown: 1, photosUp: 0 });
+      const T3 = 'r:2026-10-25T13:00:00.000Z';
+      const newer = await runSync({ ...base, snapshot: swapped(T3), key, remote, photos: files() });
+      expect(newer.report).toMatchObject({ photosDown: 0, photosUp: 1 });
+    });
+
+    it('sobe a troca mesmo que o texto da nuvem seja mais novo', async () => {
+      await runSync({ ...base, snapshot: snapshot([doc({ id: 'c1', issuer: 'DA NUVEM', updatedAt: '2026-10-26T00:00:00.000Z', contentDirty: true })]), key, remote, photos: files() });
+      const mine = await runSync({ ...base, snapshot: swapped(), key, remote, photos: files() });
+      expect(mine.report.photosUp).toBe(1);
+      const other = await runSync({ ...base, snapshot: snapshot([doc({ id: 'c1', imageUri: 'file://velha.jpg', updatedAt: '2026-10-26T00:00:00.000Z' })], have('antiga')), key, remote, photos: memoryPhotos({}) });
+      expect(other.report.photosDown).toBe(1);
+    });
+
+    it('envio que falha não anuncia a foto nova e tenta de novo na próxima rodada', async () => {
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      jest.spyOn(remote, 'putPhoto').mockRejectedValueOnce(new Error('rede caiu'));
+      const failed = await runSync({ ...base, snapshot: swapped(), key, remote, photos: files() });
+      expect(failed.commit.meta).not.toHaveProperty('photoNew:c1');
+      const retry = await runSync({ ...base, snapshot: swapped(), key, remote, photos: files() });
+      expect(retry.report.photosUp).toBe(1);
+      const other = await runSync({ ...base, snapshot: snapshot([doc({ id: 'c1', imageUri: 'file://velha.jpg', updatedAt: T2.slice(2) })], have('antiga')), key, remote, photos: memoryPhotos({}) });
+      expect(other.report.photosDown).toBe(1);
+    });
+  });
 });

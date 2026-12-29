@@ -50,7 +50,7 @@ Um login guarda **todas as gavetas** da pessoa: cada gaveta vira um "cofre" na n
 - **Identidade:** um par X25519 derivado da frase de recuperação (BIP39, 12 palavras, lista em português). A mesma frase gera sempre as mesmas chaves. No servidor fica só a **chave pública** (`user_keys`).
 - **Cofre** (um por gaveta): uma chave simétrica aleatória de 32 bytes, "embrulhada" para cada membro com a chave pública dele (X25519 + HKDF-SHA256 + XChaCha20-Poly1305) e guardada em `vault_members`.
 - **Dados:** XChaCha20-Poly1305 com a chave do cofre e um contexto (AAD) que amarra cada texto cifrado ao seu cofre, tipo e id. Assim o servidor não consegue trocar registros de lugar.
-- **Fotos:** comprimidas (1200px, qualidade 70%), cifradas e enviadas ao bucket privado `photos` (limite de 2 MB por arquivo, caminho `<vault_id>/<registro>.bin`). Cada foto sobe uma vez só.
+- **Fotos:** comprimidas (1200px, qualidade 70%), cifradas e enviadas ao bucket privado `photos` (limite de 2 MB por arquivo, caminho `<vault_id>/<registro>.bin`). Cada foto sobe uma vez; se for trocada, a nova substitui o arquivo e a conta leva a versão dela (`photoRev`, `r:<data>`), que faz os outros celulares baixarem de novo. Entre duas trocas, vence a mais recente. Remover a foto vale só no próprio celular.
 - A aleatoriedade vem do `expo-crypto` (`src/sync/random.ts`).
 
 ### Dados e conflitos

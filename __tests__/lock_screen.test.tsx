@@ -32,6 +32,7 @@ jest.mock('../src/utils/perfil', () => ({
   needsAppPin: jest.fn(),
   appSetting: jest.fn(),
   tryUnlockApp: jest.fn(),
+  relockAfterBackground: jest.fn(() => false),
   migrateToSinglePerfil: jest.fn(),
 }));
 jest.mock('../src/utils/profileManager', () => ({ applyProfileTheme: jest.fn() }));
@@ -39,7 +40,13 @@ jest.mock('../src/components/PinPad', () => {
   const { View } = require('react-native');
   return { PinPad: () => <View testID="pinpad" />, PinModal: () => <View testID="pinmodal" /> };
 });
-jest.mock('../src/components/AnimatedSplash', () => ({ AnimatedSplash: () => null }));
+jest.mock('../src/components/AnimatedSplash', () => ({
+  // Termina na hora: a tela de bloqueio só aparece depois da abertura
+  AnimatedSplash: ({ onFinish }: { onFinish: () => void }) => {
+    require('react').useEffect(onFinish, [onFinish]);
+    return null;
+  },
+}));
 
 describe('Tela de Bloqueio Global (RootLayout)', () => {
   beforeEach(() => {
@@ -113,5 +120,44 @@ describe('Tela de Bloqueio Global (RootLayout)', () => {
 
     // 6. Ainda deve estar desbloqueado (a flag impediu o bloqueio)
     expect(screen.queryByTestId('pinpad')).toBeNull();
+  });
+
+  describe('volta do segundo plano com PIN', () => {
+    const start = async () => {
+      (PerfilUtils.needsAppPin as jest.Mock).mockReturnValue(false); // PIN já digitado
+      (PerfilUtils.appSetting as jest.Mock).mockReturnValue('false');
+      (PerfilUtils.getPerfil as jest.Mock).mockReturnValue({ name: 'Yuri', hasPin: true });
+      const { AppState } = require('react-native');
+      const listeners: ((s: string) => void)[] = [];
+      jest.spyOn(AppState, 'addEventListener').mockImplementation((_event: any, cb: any) => {
+        listeners.push(cb);
+        return { remove: jest.fn() };
+      });
+      await act(async () => { await render(<RootLayout />); });
+      return (state: string) => act(async () => { listeners.forEach(cb => cb(state)); });
+    };
+    const relock = PerfilUtils.relockAfterBackground as jest.Mock;
+
+    it('pede o PIN quando o tempo passou e não pede numa troca rápida', async () => {
+      const go = await start();
+      relock.mockReturnValue(false);
+      await go('background');
+      await go('active');
+      expect(screen.queryByTestId('pinpad')).toBeNull();
+      relock.mockReturnValue(true);
+      await go('background');
+      await go('active');
+      expect(screen.getByTestId('pinpad')).toBeTruthy();
+    });
+
+    it('a câmera aberta não isenta quem ficou fora tempo demais', async () => {
+      const go = await start();
+      relock.mockReturnValue(true);
+      AppStateFlag.setPickingImage(true);
+      await go('background');
+      expect(screen.queryByTestId('pinpad')).toBeNull();
+      await go('active');
+      expect(screen.getByTestId('pinpad')).toBeTruthy();
+    });
   });
 });

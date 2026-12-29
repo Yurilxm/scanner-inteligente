@@ -12,6 +12,7 @@ import { getCurrentProfile } from '../db/database';
 import { Profile, canEdit, getProfile, listProfiles } from '../db/profiles';
 import { ROLE_LABELS } from '../sync/roles';
 import { AccountBadge } from '../components/AccountBadge';
+import { DueNotice } from '../components/DueNotice';
 import { NotificationNotice } from '../components/NotificationNotice';
 import { backfillReminders } from '../utils/notifications';
 import { loadAccount } from '../sync/loadAccount';
@@ -32,7 +33,7 @@ export default function HomeScreen() {
   const theme = useTheme();
   const styles = useStyles();
   const [profile, setProfile] = useState<Profile | null>(() => getProfile(getCurrentProfile()));
-  // PIN do app: pedido uma vez por abertura, nÃ£o ao trocar de gaveta
+  // PIN do app: pedido uma vez por abertura, não ao trocar de gaveta
   
   
   
@@ -45,7 +46,7 @@ export default function HomeScreen() {
   useFocusEffect(
     useCallback(() => {
       setProfile(getProfile(getCurrentProfile()));
-      // SÃ³ dados locais (sessÃ£o e frase guardadas): a tela inicial nÃ£o espera a rede
+      // Só dados locais (sessão e frase guardadas): a tela inicial não espera a rede
       let active = true;
       loadAccount()
         .then(acc => acc.getLocalAccountStatus())
@@ -93,7 +94,7 @@ export default function HomeScreen() {
         <Pressable
           style={styles.topButton}
           onPress={() => router.push('/lembretes')}
-          accessibilityLabel={inviteCount > 0 ? `PrÃ³ximos lembretes e ${inviteCount} convite${inviteCount > 1 ? 's' : ''}` : 'PrÃ³ximos lembretes'}
+          accessibilityLabel={inviteCount > 0 ? `Próximos lembretes e ${inviteCount} convite${inviteCount > 1 ? 's' : ''}` : 'Próximos lembretes'}
         >
           <MaterialCommunityIcons name={inviteCount > 0 ? 'bell-badge-outline' : 'bell-outline'} size={28} color={theme.colors.primary} />
           {inviteCount > 0 && (
@@ -102,7 +103,7 @@ export default function HomeScreen() {
             </View>
           )}
         </Pressable>
-        <Pressable style={styles.topButton} onPress={() => router.push('/configuracoes')} accessibilityLabel="ConfiguraÃ§Ãµes">
+        <Pressable style={styles.topButton} onPress={() => router.push('/configuracoes')} accessibilityLabel="Configurações">
           <MaterialCommunityIcons name="cog" size={28} color={theme.colors.primary} />
         </Pressable>
         </View>
@@ -110,6 +111,7 @@ export default function HomeScreen() {
 
       <View style={styles.content}>
         <NotificationNotice onlyWithBills />
+        <DueNotice />
         <MaterialCommunityIcons name="radar" size={64} color={theme.colors.primary} style={styles.icon} />
         <Text style={styles.title}>{APP_NAME.toUpperCase()}</Text>
         <Text style={styles.subtitle}>Monitore, digitalize e organize suas contas.</Text>
@@ -118,10 +120,10 @@ export default function HomeScreen() {
           <Pressable
             style={styles.sharedChip}
             onPress={() => router.push({ pathname: '/gaveta', params: { id: profile.id } })}
-            accessibilityLabel={`Gaveta compartilhada. VocÃª Ã© ${ROLE_LABELS[profile.role]}`}
+            accessibilityLabel={`Gaveta compartilhada. Você é ${ROLE_LABELS[profile.role]}`}
           >
             <MaterialCommunityIcons name="account-group-outline" size={18} color={theme.colors.primary} />
-            <Text style={styles.sharedText}>Gaveta compartilhada Â· {ROLE_LABELS[profile.role]}</Text>
+            <Text style={styles.sharedText}>Gaveta compartilhada · {ROLE_LABELS[profile.role]}</Text>
           </Pressable>
         )}
 

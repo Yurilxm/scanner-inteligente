@@ -158,7 +158,7 @@ describe('C6: avisos de vencimento', () => {
     const late = db.saveDocument('', '', { ...fields, dueDate: '2020-01-01' });
     await refreshAllReminders();
     const first = schedule.mock.calls.filter(c => c[0].content.data.docId === pending).map(c => c[0].identifier);
-    expect(first).toHaveLength(1);
+    expect(first).toHaveLength(2); // dias antes e no dia do vencimento
     const ids = schedule.mock.calls.map(c => c[0].content.data.docId);
     expect(ids).not.toContain(paid);
     expect(ids).not.toContain(late);

@@ -157,7 +157,7 @@ export default function ConfiguracoesScreen() {
           </View>
 
           <Text style={styles.sectionTitle}>Notificacoes de Vencimento</Text>
-          <Text style={styles.helpText}>Escolha quando quer ser avisado antes da conta vencer.</Text>
+          <Text style={styles.helpText}>Escolha quando quer ser avisado antes da conta vencer. No dia do vencimento, o aviso vem sempre.</Text>
 
           <Text style={styles.label}>Avisar quantos dias antes?</Text>
           {[5, 3, 1].map((d) => (

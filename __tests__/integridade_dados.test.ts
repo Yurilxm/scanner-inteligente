@@ -97,6 +97,6 @@ describe('Lembretes de vencimento', () => {
 
   it('conta desmarcada como paga: reagenda', async () => {
     await syncDueDateReminders({ id: 'A', issuer: 'ENEL', dueDate: '2099-12-10', isPaid: 0 });
-    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(2); // dias antes e no dia
   });
 });

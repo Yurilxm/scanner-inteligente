@@ -6,7 +6,7 @@ import { formatBRL } from '../utils/format';
 import {
   DocumentPayload, Incoming, LearnedPayload, NotePayload, OutboundRecord, PaymentPayload, RemoteRecord,
   SyncCommit, SyncReport, SyncRole, SyncSnapshot,
-  applyIncoming, commitHasWork, emptyCommit, laterStamp, pendingDownloads, planPush,
+  applyIncoming, commitHasWork, emptyCommit, isNewerPhoto, isPhotoRevision, laterStamp, pendingDownloads, photoRevision, planPush,
 } from './model';
 
 // Limite do bucket "photos" no Supabase (file_size_limit da migração)
@@ -15,14 +15,14 @@ export const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 export type SyncRemote = {
   pull(vaultId: string, since: string): Promise<RemoteRecord[]>;
   push(vaultId: string, rows: OutboundRecord[]): Promise<void>;
-  getPhoto(vaultId: string, id: string): Promise<Uint8Array | null>;
+  getPhoto(vaultId: string, id: string, rev?: string): Promise<Uint8Array | null>;
   putPhoto(vaultId: string, id: string, bytes: Uint8Array): Promise<void>;
   removePhoto(vaultId: string, id: string): Promise<void>;
 };
 
 export type PhotoIO = {
   read(uri: string): Promise<Uint8Array | null>;
-  write(id: string, bytes: Uint8Array): Promise<string>;
+  write(id: string, bytes: Uint8Array, rev: string): Promise<string>;
   remove(uri: string): Promise<void>;
 };
 
@@ -63,14 +63,15 @@ export async function runSync(input: RunSyncInput): Promise<{ commit: SyncCommit
   }
 
   let photosDown = 0;
+  const replacedPhotos: string[] = [];
   for (const item of pendingDownloads(applied.snapshot)) {
     // Foto com problema não pode travar contas e pagamentos: fica para a próxima rodada
     let uri: string;
     try {
-      const sealed = await remote.getPhoto(vaultId, item.id);
+      const sealed = await remote.getPhoto(vaultId, item.id, item.rev);
       if (!sealed) continue;
       const bytes = openPhoto(keys, keyVersion, sealed, contexts.photo(vaultId, item.id));
-      uri = await photos.write(item.id, bytes);
+      uri = await photos.write(item.id, bytes, item.rev);
     } catch (e) {
       console.warn(`Foto de ${item.id} não baixada`, e);
       continue;
@@ -80,7 +81,14 @@ export async function runSync(input: RunSyncInput): Promise<{ commit: SyncCommit
     else commit.images.push({ id: item.id, imageUri: uri });
     commit.meta[`photoHave:${item.id}`] = item.rev;
     const doc = applied.snapshot.documents.find(d => d.id === item.id);
-    if (doc) doc.imageUri = uri;
+    if (doc) {
+      if (doc.imageUri && doc.imageUri !== uri) replacedPhotos.push(doc.imageUri, uri);
+      doc.imageUri = uri;
+    }
+    if (applied.snapshot.photoNew && item.id in applied.snapshot.photoNew) {
+      delete applied.snapshot.photoNew[item.id];
+      commit.meta[`photoNew:${item.id}`] = null;
+    }
     applied.snapshot.photoHave[item.id] = item.rev;
     photosDown += 1;
   }
@@ -101,26 +109,29 @@ export async function runSync(input: RunSyncInput): Promise<{ commit: SyncCommit
   for (const doc of plan.documents) {
     let content = doc.content;
     let photoFailed = false;
-    if (content && doc.imageUri) {
-      if (doc.id in applied.snapshot.photoHave) {
-        // A foto de uma conta nunca muda: já está na nuvem (enviada ou baixada por aqui)
-        content = { ...content, hasPhoto: true };
-      } else {
-        // Foto com problema não pode travar contas e pagamentos: tenta de novo na próxima rodada
-        try {
-          const bytes = await photos.read(doc.imageUri);
-          if (bytes) {
-            const sealed = seal(key, bytes, contexts.photo(vaultId, doc.id));
-            if (sealed.length > MAX_PHOTO_BYTES) throw new Error('foto maior que o limite do servidor');
-            await remote.putPhoto(vaultId, doc.id, sealed);
-            content = { ...content, hasPhoto: true };
-            commit.meta[`photoHave:${doc.id}`] = content.updatedAt;
-            photosUp += 1;
-          }
-        } catch (e) {
-          photoFailed = true;
-          console.warn(`Foto de ${doc.id} não enviada`, e);
+    const { photoHave, photoDue, photoNew = {} } = applied.snapshot;
+    // O que a nuvem já tem: a enviada ou baixada por aqui, ou uma mais nova que ainda não deu para baixar
+    const known = isNewerPhoto(photoDue[doc.id], photoHave[doc.id]) ? photoDue[doc.id] : photoHave[doc.id];
+    if (content && (doc.imageUri ? known !== undefined : !(doc.id in photoHave) && doc.id in photoDue)) {
+      content = { ...content, hasPhoto: true, ...photoRevOf(known ?? photoDue[doc.id]) };
+    }
+    if (content && doc.imageUri && (doc.id in photoNew || !(doc.id in photoHave))) {
+      // Foto com problema não pode travar contas e pagamentos: tenta de novo na próxima rodada
+      try {
+        const bytes = await photos.read(doc.imageUri);
+        if (bytes) {
+          const sealed = seal(key, bytes, contexts.photo(vaultId, doc.id));
+          if (sealed.length > MAX_PHOTO_BYTES) throw new Error('foto maior que o limite do servidor');
+          await remote.putPhoto(vaultId, doc.id, sealed);
+          const rev = photoNew[doc.id] ?? photoRevision(content.updatedAt);
+          content = { ...content, hasPhoto: true, photoRev: rev };
+          commit.meta[`photoHave:${doc.id}`] = rev;
+          photosUp += 1;
         }
+        if (doc.id in photoNew) commit.meta[`photoNew:${doc.id}`] = null;
+      } catch (e) {
+        photoFailed = true;
+        console.warn(`Foto de ${doc.id} não enviada`, e);
       }
     }
     if (doc.deleted) await remote.removePhoto(vaultId, doc.id);
@@ -173,12 +184,17 @@ export async function runSync(input: RunSyncInput): Promise<{ commit: SyncCommit
       photosUp,
       photosDown,
       reminders: applied.reminders,
+      replacedPhotos,
     },
   };
 }
 
 export function shouldCommit(commit: SyncCommit, previousCursor: string): boolean {
   return commitHasWork(commit, previousCursor);
+}
+
+function photoRevOf(rev: string | undefined): { photoRev?: string } {
+  return isPhotoRevision(rev) ? { photoRev: rev } : {};
 }
 
 function note(at: string, text: string): NotePayload {

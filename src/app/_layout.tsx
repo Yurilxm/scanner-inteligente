@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { Stack } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { View, Text, Pressable, AppState, StyleSheet } from 'react-native';
+import { View, Text, Pressable, AppState, BackHandler, Modal, StyleSheet } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts, Outfit_400Regular, Outfit_500Medium, Outfit_700Bold } from '@expo-google-fonts/outfit';
@@ -16,7 +16,7 @@ import { DocumentProvider } from '../context/DocumentContext';
 import { initDatabase } from '../db/database';
 import { cleanupDebugFiles } from '../utils/files';
 import { applyProfileTheme } from '../utils/profileManager';
-import { migrateToSinglePerfil, getPerfil, needsAppPin, appSetting, tryUnlockApp } from '../utils/perfil';
+import { migrateToSinglePerfil, getPerfil, needsAppPin, appSetting, relockAfterBackground, tryUnlockApp } from '../utils/perfil';
 import { useTheme } from '../theme';
 import { AppStateFlag } from '../utils/AppStateFlag';
 import { AnimatedSplash } from '../components/AnimatedSplash';
@@ -65,6 +65,8 @@ export default function RootLayout() {
     }
   }, []);
 
+  const backgroundSince = useRef<number | null>(null);
+
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextAppState) => {
       // Ignora se estiver pegando imagem ou pedindo permissao de notificacao
@@ -72,6 +74,15 @@ export default function RootLayout() {
       
       if ((nextAppState === 'background' || nextAppState === 'inactive') && !isBusy) {
         if (needsAppPin()) setIsLocked(true);
+      }
+
+      // Conta o tempo fora mesmo com a câmera ou a galeria aberta: o bloqueio fica por cima e a foto não se perde
+      if (nextAppState === 'active') {
+        const since = backgroundSince.current;
+        backgroundSince.current = null;
+        if (since !== null && relockAfterBackground(since)) setIsLocked(true);
+      } else {
+        backgroundSince.current ??= Date.now();
       }
     });
     return () => sub.remove();
@@ -97,6 +108,43 @@ export default function RootLayout() {
   const perfil = getPerfil();
   const useBio = appSetting('use_biometrics') === 'true';
   const hasPin = perfil.hasPin;
+
+  const lockScreen = (
+      <LinearGradient colors={[theme.colors.background, theme.colors.backgroundGradient]} style={{ flex: 1 }}>
+        <ScannerBackground />
+        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom', 'left', 'right']}>
+          <View style={styles.lockContent}>
+            <ProfileAvatar name={perfil.name} color={perfil.color} icon={perfil.icon} photoUri={perfil.photoUri} size={88} />
+            {hasPin ? (
+              <PinPad
+                mode="enter"
+                title={perfil.name}
+                subtitle="Digite o PIN para abrir o Control"
+                color={perfil.color}
+                onVerify={pin => {
+                  const error = tryUnlockApp(pin);
+                  if (!error) setIsLocked(false);
+                  return error;
+                }}
+              />
+            ) : (
+              <View style={{ alignItems: 'center', marginTop: 24 }}>
+                <Text style={{ fontFamily: theme.fonts.bold, fontSize: 20, color: theme.colors.text, marginBottom: 8 }}>App Bloqueado</Text>
+                {useBio && (
+                  <Pressable
+                    style={{ backgroundColor: theme.colors.primary, padding: 16, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                    onPress={handleUnlockBio}
+                  >
+                    <MaterialCommunityIcons name="fingerprint" size={24} color={theme.colors.background} />
+                    <Text style={{ fontFamily: theme.fonts.bold, color: theme.colors.background }}>TENTAR NOVAMENTE</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+          </View>
+        </SafeAreaView>
+      </LinearGradient>
+  );
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: theme.colors.background }}>
@@ -125,45 +173,18 @@ export default function RootLayout() {
           </Stack>
         </DocumentProvider>
 
-        {/* OVERLAY DE BLOQUEIO - Fica por cima sem desmontar o app */}
-        {isLocked && (
-          <View style={[StyleSheet.absoluteFill, { zIndex: 9999 }]}>
-            <LinearGradient colors={[theme.colors.background, theme.colors.backgroundGradient]} style={{ flex: 1 }}>
-              <ScannerBackground />
-              <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom', 'left', 'right']}>
-                <View style={styles.lockContent}>
-                  <ProfileAvatar name={perfil.name} color={perfil.color} icon={perfil.icon} photoUri={perfil.photoUri} size={88} />
-                  {hasPin ? (
-                    <PinPad
-                      mode="enter"
-                      title={perfil.name}
-                      subtitle="Digite o PIN para abrir o Control"
-                      color={perfil.color}
-                      onVerify={pin => {
-                        const error = tryUnlockApp(pin);
-                        if (!error) setIsLocked(false);
-                        return error;
-                      }}
-                    />
-                  ) : (
-                    <View style={{ alignItems: 'center', marginTop: 24 }}>
-                      <Text style={{ fontFamily: theme.fonts.bold, fontSize: 20, color: theme.colors.text, marginBottom: 8 }}>App Bloqueado</Text>
-                      {useBio && (
-                        <Pressable
-                          style={{ backgroundColor: theme.colors.primary, padding: 16, borderRadius: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-                          onPress={handleUnlockBio}
-                        >
-                          <MaterialCommunityIcons name="fingerprint" size={24} color={theme.colors.background} />
-                          <Text style={{ fontFamily: theme.fonts.bold, color: theme.colors.background }}>TENTAR NOVAMENTE</Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  )}
-                </View>
-              </SafeAreaView>
-            </LinearGradient>
-          </View>
-        )}
+        {/* Bloqueio: um Modal, para cobrir também diálogos e fotos abertos, sem desmontar o app.
+            O fundo liso esconde o conteúdo até o Modal aparecer, inclusive no fim do splash. */}
+        {isLocked && <View style={[StyleSheet.absoluteFill, { zIndex: 9999, backgroundColor: theme.colors.background }]} />}
+        <Modal
+          visible={isLocked && !splashVisible}
+          animationType="none"
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => BackHandler.exitApp()}
+        >
+          {lockScreen}
+        </Modal>
       </SafeAreaProvider>
       {splashVisible && <AnimatedSplash ready={ready} onFinish={hideSplash} />}
     </GestureHandlerRootView>
