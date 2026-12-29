@@ -7,7 +7,7 @@ import { AppStateFlag } from '../src/utils/AppStateFlag';
 
 jest.mock('expo-router', () => {
   const Stack = () => null;
-  Stack.Screen = () => null;
+  Stack.Screen = function Screen() { return null; };
   return {
     Stack,
     useFocusEffect: jest.fn(),
