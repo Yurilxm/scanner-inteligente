@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { View, Text, Pressable, ScrollView, ActivityIndicator } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -23,6 +23,25 @@ export default function ContaScreen() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [updateRequired, setUpdateRequired] = useState(false);
 
+  const syncFromCloud = useCallback(async () => {
+    try {
+      const engine = await import('../sync/engine');
+      await engine.refreshFromCloud();
+    } catch (e) {
+      console.warn('Gavetas da nuvem', e);
+    } finally {
+      setProfiles(listProfiles());
+    }
+  }, []);
+
+  // Único lugar que muda o status e dispara a sincronização: um efeito observando o status se
+  // realimentaria, porque cada consulta devolve um objeto novo
+  const showStatus = useCallback((status: AccountStatus) => {
+    setScreen(status);
+    setProfiles(listProfiles());
+    if (status.kind === 'signed-in' && status.identity === 'ready') void syncFromCloud();
+  }, [syncFromCloud]);
+
   const refresh = useCallback(() => {
     let active = true;
     loadAccount()
@@ -30,28 +49,7 @@ export default function ContaScreen() {
       .then(status => {
         if (!active) return;
         setUpdateRequired(false);
-        setScreen(status);
-        setProfiles(listProfiles());
-        if (status.kind === 'signed-in' && status.identity === 'ready') {
-          import('../sync/engine')
-            .then(async engine => {
-              // Puxa o perfil do usuario da nuvem (nome, cor, icone, tema)
-              await engine.loadProfileFromCloud().catch(e => console.warn('Perfil da nuvem', e));
-              // Traz as gavetas da nuvem
-              await engine.adoptRemoteVaults();
-              // Se criou conta antes de logar, envia a gaveta local "Minhas contas" para a nuvem
-              const localProfiles = listProfiles();
-              for (const p of localProfiles) {
-                if (!p.vaultId) {
-                  await engine.enableProfileSync(p.id).catch(e => console.warn('Falha ao enviar gaveta local', e));
-                }
-              }
-              // Baixa as contas de todas as gavetas
-              await engine.syncAllProfiles();
-            })
-            .then(() => { if (active) setProfiles(listProfiles()); })
-            .catch(e => console.warn('Gavetas da nuvem', e));
-        }
+        showStatus(status);
       })
       .catch(e => {
         if (!active) return;
@@ -63,16 +61,9 @@ export default function ContaScreen() {
         setScreen({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
       });
     return () => { active = false; };
-  }, []);
+  }, [showStatus]);
 
   useFocusEffect(refresh);
-
-  // Sempre que o status mudar (ex: criou a frase de recuperacao), roda o refresh para sincronizar
-  useEffect(() => {
-    if (screen.kind === 'signed-in' && screen.identity === 'ready') {
-      refresh();
-    }
-  }, [screen, refresh]);
 
   const handleLogin = async () => {
     if (updateRequired) {
@@ -86,7 +77,7 @@ export default function ContaScreen() {
     try {
       const account = await loadAccount();
       await account.login();
-      setScreen(await account.getAccountStatus());
+      showStatus(await account.getAccountStatus());
     } catch (e) {
       setNotice({ title: 'Não foi possível entrar', message: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -146,7 +137,7 @@ export default function ContaScreen() {
     try {
       const account = await loadAccount();
       if (await account.restoreFromGoogle(screen.userId)) {
-        setScreen(await account.getAccountStatus());
+        showStatus(await account.getAccountStatus());
         setNotice({ title: 'Celular conectado', message: 'Frase recuperada da sua conta Google e conferida.' });
       }
     } catch (e) {

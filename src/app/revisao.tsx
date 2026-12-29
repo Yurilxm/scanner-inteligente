@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { View, Text, TextInput, Image, Pressable, Alert, KeyboardAvoidingView, Platform, ScrollView, Modal, BackHandler } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -25,29 +25,32 @@ import { CustomModal } from '../components/CustomModal';
 import { ReclassifyModal } from '../components/ReclassifyModal';
 import { AppStateFlag } from '../utils/AppStateFlag';
 import { SHOW_DEV_TOOLS } from '../utils/devTools';
-import { requestNotificationPermissions, scheduleDueDateReminder } from '../utils/notifications';
+import { requestNotificationPermissions, scheduleDueDateReminder, syncDueDateReminders } from '../utils/notifications';
 
 export default function RevisaoScreen() {
   const theme = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const { editId, editPaymentDate: initialPayDate, editObservacao: initialObs } = useLocalSearchParams<{ editId?: string, editPaymentDate?: string, editObservacao?: string }>();
+  const { editId } = useLocalSearchParams<{ editId?: string }>();
   const { imageUri, ocrText, setOcrText, fields, setFields, reset } = useDocument();
-  const [isLoading, setIsLoading] = useState(true);
+  // Editando uma conta salva: os campos vêm do banco (com as correções da pessoa), nunca de um novo OCR
+  const saved = useMemo(() => (editId ? getDocumentById(editId) : null), [editId]);
+  const initial = editId ? saved ?? fields : null;
+  const [isLoading, setIsLoading] = useState(!editId);
   const [isImageVisible, setIsImageVisible] = useState(false);
   const [isSuccessVisible, setIsSuccessVisible] = useState(false);
   const [isSuccessModalVisible, setIsSuccessModalVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   // Estado local para edicao
-  const [editIssuer, setEditIssuer] = useState('');
-  const [editReference, setEditReference] = useState('');
-  const [editCnpj, setEditCnpj] = useState('');
-  const [editCpf, setEditCpf] = useState('');
-  const [editDate, setEditDate] = useState('');
-  const [editValue, setEditValue] = useState('');
-  const [editPaymentDate, setEditPaymentDate] = useState(isoToBR(initialPayDate));
-  const [editObservacao, setEditObservacao] = useState(initialObs || '');
+  const [editIssuer, setEditIssuer] = useState(initial?.issuer || '');
+  const [editReference, setEditReference] = useState(initial?.referenceMonth || '');
+  const [editCnpj, setEditCnpj] = useState(initial?.cnpj || '');
+  const [editCpf, setEditCpf] = useState(initial?.cpf || '');
+  const [editDate, setEditDate] = useState(() => isoToBR(initial?.dueDate));
+  const [editValue, setEditValue] = useState(() => centsToDecimal(initial?.totalAmountCents ?? null));
+  const [editPaymentDate, setEditPaymentDate] = useState(() => (saved?.isPaid === 1 ? isoToBR(saved.paymentDate) : ''));
+  const [editObservacao, setEditObservacao] = useState(saved?.observacao || '');
   const [createNextMonth, setCreateNextMonth] = useState(false);
   const [reclassifyVisible, setReclassifyVisible] = useState(false);
 
@@ -70,6 +73,8 @@ export default function RevisaoScreen() {
     requestNotificationPermissions().finally(() => {
       setTimeout(() => AppStateFlag.setRequestingPermission(false), 1000);
     });
+
+    if (editId) return; // conta já salva: não relê a foto
 
     let isMounted = true;
 
@@ -97,9 +102,7 @@ export default function RevisaoScreen() {
 
           if (extracted.documentType === 'PIX') {
             setEditDate('');
-            if (!editId) {
-              setEditPaymentDate(isoToBR(extracted.paymentDate));
-            }
+            setEditPaymentDate(isoToBR(extracted.paymentDate));
           } else {
             setEditDate(isoToBR(extracted.dueDate));
           }
@@ -127,7 +130,13 @@ export default function RevisaoScreen() {
 
   const isPix = fields?.documentType === 'PIX';
 
-  const onCancel = async () => {
+  const onCancel = () => {
+    if (editId) {
+      // A foto é da conta salva: cancelar só desiste da edição
+      reset();
+      router.back();
+      return;
+    }
     try {
       // Apaga o arquivo fisico antes de sair
       const file = new File(imageUri!);
@@ -144,7 +153,7 @@ export default function RevisaoScreen() {
 
     // Sincroniza o estado local de volta para o Contexto (se o usuario editou)
     const finalFields = {
-      ...fields,
+      ...(saved ?? fields),
       issuer: editIssuer || null,
       referenceMonth: editReference || null,
       cnpj: editCnpj || null,
@@ -181,7 +190,9 @@ export default function RevisaoScreen() {
       
       try {
         // Conta salva já paga não precisa de lembrete
-        if (!paymentDateIso && finalFields.dueDate && finalFields.issuer) {
+        if (editId) {
+          await syncDueDateReminders({ id: savedId, issuer: finalFields.issuer, dueDate: finalFields.dueDate, isPaid: paymentDateIso ? 1 : 0 });
+        } else if (!paymentDateIso && finalFields.dueDate && finalFields.issuer) {
           await scheduleDueDateReminder(savedId, finalFields.issuer, finalFields.dueDate);
         }
         if (createNextMonth && paymentDateIso) {
@@ -380,7 +391,7 @@ export default function RevisaoScreen() {
 
       <View style={styles.actions}>
         <Pressable style={styles.buttonSecondary} onPress={onCancel}>
-          <Text style={styles.buttonTextSecondary}>Descartar</Text>
+          <Text style={styles.buttonTextSecondary}>{editId ? 'Cancelar' : 'Descartar'}</Text>
         </Pressable>
         <Pressable style={styles.button} onPress={onSave} disabled={isLoading || isSaving}>
           <Text style={styles.buttonText}>Salvar Documento</Text>

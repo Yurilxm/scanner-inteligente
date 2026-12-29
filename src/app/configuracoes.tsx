@@ -11,7 +11,7 @@ import { setProfileTheme } from '../utils/profileManager';
 import { appSetting, getPerfil, setAppSettingValue } from '../utils/perfil';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { CustomModal } from '../components/CustomModal';
-import { scheduleTestReminder } from '../utils/notifications';
+import { refreshAllReminders, scheduleTestReminder } from '../utils/notifications';
 import * as Linking from 'expo-linking';
 import { SHOW_DEV_TOOLS } from '../utils/devTools';
 
@@ -55,6 +55,7 @@ export default function ConfiguracoesScreen() {
     setAppSettingValue('notification_frequency', frequency);
     setAppSettingValue('notifications_enabled', notificationsEnabled ? 'true' : 'false');
     setAppSettingValue('cnpj_lookup_enabled', cnpjLookupEnabled ? 'true' : 'false');
+    refreshAllReminders().catch(e => console.warn('Lembretes', e)); // os já agendados seguem o ajuste novo
     setShowSuccess(true);
     import('../sync/engine').then(e => e.syncProfileToCloud()).catch(console.warn);
   };

@@ -34,7 +34,8 @@ export default function CadastroManualScreen() {
   const [editDate, setEditDate] = useState(() => isoToBR(initialDoc?.dueDate));
   const [editPixKey, setEditPixKey] = useState(initialDoc?.pixKey || '');
   const [editObservacao, setEditObservacao] = useState(initialDoc?.observacao || '');
-  const [editPaymentDate, setEditPaymentDate] = useState(() => isoToBR(initialDoc?.paymentDate));
+  // Conta desmarcada guarda a data antiga: preenchê-la aqui faria o salvar marcar como paga de novo
+  const [editPaymentDate, setEditPaymentDate] = useState(() => (initialDoc?.isPaid === 1 ? isoToBR(initialDoc.paymentDate) : ''));
 
   const onCancel = () => {
     router.back();

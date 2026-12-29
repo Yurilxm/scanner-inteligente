@@ -1,9 +1,9 @@
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
-import { getCurrentProfile } from '../db/database';
+import { getCurrentProfile, listReminderDocuments } from '../db/database';
 import { appSetting } from './perfil';
-import { listProfiles } from '../db/profiles';
+import { getAppSetting, listProfiles, setAppSetting } from '../db/profiles';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -34,6 +34,12 @@ export async function requestNotificationPermissions() {
   return true;
 }
 
+// O Android só mostra os avisos se a pessoa permitiu; os ajustes do app não dizem isso
+export async function notificationPermission(): Promise<{ granted: boolean; canAskAgain: boolean }> {
+  const permission = await Notifications.getPermissionsAsync();
+  return { granted: permission.status === 'granted', canAskAgain: permission.canAskAgain !== false };
+}
+
 export async function cancelDueDateReminders(docId: string) {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   const mine = scheduled.filter(n => n.content.data?.docId === docId);
@@ -52,11 +58,43 @@ export async function cancelProfileReminders(profileId: string, docIds: string[]
 }
 
 // Cancela os lembretes do documento e reagenda só se ainda estiver pendente
-export async function syncDueDateReminders(doc: { id: string; issuer: string | null; dueDate: string | null; isPaid: number }) {
+export async function syncDueDateReminders(doc: { id: string; issuer: string | null; dueDate: string | null; isPaid: number }, profileId = getCurrentProfile()) {
   await cancelDueDateReminders(doc.id);
   if (doc.isPaid !== 1 && doc.issuer && doc.dueDate) {
-    await scheduleDueDateReminder(doc.id, doc.issuer, doc.dueDate);
+    await scheduleDueDateReminder(doc.id, doc.issuer, doc.dueDate, profileId);
   }
+}
+
+// Refaz os lembretes de todas as gavetas com os ajustes atuais (desligado = só cancela)
+async function rebuildAllReminders() {
+  for (const { id } of listProfiles()) {
+    const docs = listReminderDocuments(id);
+    await cancelProfileReminders(id, docs.map(d => d.id));
+    for (const doc of docs) {
+      try {
+        await scheduleDueDateReminder(doc.id, doc.issuer || 'sem nome', doc.dueDate ?? '', id);
+      } catch (e) {
+        console.warn('Lembrete não agendado', e); // uma conta com problema não tira o aviso das outras
+      }
+    }
+  }
+}
+
+let rebuildQueue: Promise<void> = Promise.resolve();
+export function refreshAllReminders(): Promise<void> {
+  const result = rebuildQueue.then(rebuildAllReminders);
+  rebuildQueue = result.catch(() => undefined);
+  return result;
+}
+
+const BACKFILL_SETTING = 'reminders_backfill';
+
+// Uma vez por celular: cria os lembretes das contas que chegaram pela nuvem antes de o app agendá-los.
+// Não roda a cada abertura: recriaria o aviso de quem escolheu ser avisado uma vez só.
+export async function backfillReminders(): Promise<void> {
+  if (getAppSetting(BACKFILL_SETTING, '') === '1') return;
+  await refreshAllReminders();
+  setAppSetting(BACKFILL_SETTING, '1');
 }
 
 // Com mais de uma gaveta, o aviso diz de qual é a conta
@@ -124,6 +162,8 @@ export async function scheduleDueDateReminder(
       : `Faltam ${daysLeft} dias para o vencimento da conta ${issuer} (${dueStr}).`;
 
     await Notifications.scheduleNotificationAsync({
+      // Mesmo aviso, mesmo id: agendar de novo substitui em vez de duplicar
+      identifier: `vencimento:${docId}:${when.getFullYear()}-${when.getMonth() + 1}-${when.getDate()}`,
       content: {
         title: reminderTitle(profileId),
         body,

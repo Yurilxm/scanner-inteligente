@@ -3,7 +3,7 @@ import { ExtractedFields } from '../types/document';
 import { todayISO } from '../utils/format';
 import { getActiveProfileId, setActiveProfileId } from './profiles';
 import type { SyncCommit, SyncDocument, SyncLearned, SyncSnapshot } from '../sync/model';
-import { EMPTY_CURSOR } from '../sync/model';
+import { EMPTY_CURSOR, isAfter } from '../sync/model';
 
 type Db = SQLite.SQLiteDatabase;
 
@@ -50,7 +50,7 @@ const DOCUMENTS_SCHEMA = `
   createdAt TEXT NOT NULL
 `;
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 4;
 
 function runInTransaction(target: Db, sql: string) {
   try {
@@ -73,12 +73,6 @@ function runMigrations(target: Db) {
   // v2: base da sincronização. Conteúdo e pagamento têm datas e marcas de envio separadas,
   // para "fulano pagou" e "ciclano corrigiu o valor" não sobrescreverem um ao outro.
   // Exclusão vira marca (deletedAt), para avisar os outros aparelhos.
-  if (version < 3) {
-    runInTransaction(target, `
-      ALTER TABLE documents ADD COLUMN observacao TEXT;
-      PRAGMA user_version = 3;
-    `);
-  }
   if (version < 2) {
     runInTransaction(target, `
       ALTER TABLE documents ADD COLUMN updatedAt TEXT;
@@ -94,6 +88,33 @@ function runMigrations(target: Db) {
       CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
       PRAGMA user_version = 2;
     `);
+  }
+
+  // v4 (a 3 chegou a existir em alguns bancos): a observação passou a ir para a nuvem
+  if (version < 4) migrateObservacao(target);
+}
+
+// As observações escritas antes disso nunca foram enviadas: marca essas contas para subir.
+// A data avança 1 ms porque, na sincronização, data igual não substitui a dos outros aparelhos;
+// uma edição de verdade feita em outro celular continua vencendo.
+function migrateObservacao(target: Db) {
+  // A v1 recria a tabela sem esta coluna; nos outros casos ela já existe
+  try { target.execSync('ALTER TABLE documents ADD COLUMN observacao TEXT;'); } catch {}
+  const rows = target.getAllSync<{ id: string; updatedAt: string | null }>(
+    "SELECT id, updatedAt FROM documents WHERE TRIM(COALESCE(observacao, '')) <> '' AND deletedAt IS NULL AND contentDirty = 0"
+  ) ?? [];
+  target.execSync('BEGIN;');
+  try {
+    for (const row of rows) {
+      const at = Date.parse(row.updatedAt ?? '');
+      if (Number.isNaN(at)) continue;
+      target.runSync('UPDATE documents SET updatedAt = ?, contentDirty = 1 WHERE id = ?', new Date(at + 1).toISOString(), row.id);
+    }
+    target.execSync('PRAGMA user_version = 4;');
+    target.execSync('COMMIT;');
+  } catch (e) {
+    try { target.execSync('ROLLBACK;'); } catch {}
+    throw e;
   }
 }
 
@@ -352,6 +373,19 @@ export function countProfileDocuments(profileId: string): { total: number; pendi
   });
 }
 
+// Contas de uma gaveta que ainda merecem lembrete: não pagas e que vencem de hoje em diante
+export function listReminderDocuments(profileId: string, limit = 50): PendingDocument[] {
+  return withProfileDb(profileId, target =>
+    target.getAllSync<PendingDocument>(
+      `SELECT id, issuer, totalAmountCents, dueDate FROM documents
+       WHERE deletedAt IS NULL AND isPaid = 0 AND dueDate >= ?
+       ORDER BY dueDate ASC
+       LIMIT ?`,
+      todayISO(), limit,
+    ) ?? [],
+  );
+}
+
 export type PendingDocument = { id: string; issuer: string | null; totalAmountCents: number | null; dueDate: string | null };
 
 // Contas não pagas de um perfil (inclusive não ativo), da que vence primeiro; sem vencimento vão para o fim.
@@ -398,10 +432,10 @@ export function moveDocumentToProfile(id: string, targetProfileId: string): Save
   const now = new Date().toISOString();
   withProfileDb(targetProfileId, target => {
     target.runSync(
-      `INSERT OR REPLACE INTO documents (id, imageUri, documentType, issuer, referenceMonth, cnpj, cpf, totalAmountCents, dueDate, boletoLine, ocrText, pixKey, isPaid, paymentDate, createdAt, updatedAt, paymentUpdatedAt, deletedAt, contentDirty, paymentDirty)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, 1)`,
+      `INSERT OR REPLACE INTO documents (id, imageUri, documentType, issuer, referenceMonth, cnpj, cpf, totalAmountCents, dueDate, boletoLine, ocrText, pixKey, observacao, isPaid, paymentDate, createdAt, updatedAt, paymentUpdatedAt, deletedAt, contentDirty, paymentDirty)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, 1)`,
       doc.id, doc.imageUri ?? '', doc.documentType, doc.issuer, doc.referenceMonth, doc.cnpj, doc.cpf,
-      doc.totalAmountCents, doc.dueDate, doc.boletoLine, doc.ocrText, doc.pixKey ?? null, doc.isPaid, doc.paymentDate ?? null,
+      doc.totalAmountCents, doc.dueDate, doc.boletoLine, doc.ocrText, doc.pixKey ?? null, doc.observacao ?? null, doc.isPaid, doc.paymentDate ?? null,
       doc.createdAt, now, now,
     );
   });
@@ -430,7 +464,7 @@ type SyncLearnedRow = Omit<SyncLearned, 'dirty'> & { dirty: number };
 export function loadSyncSnapshot(profileId: string): SyncSnapshot {
   return withProfileDb(profileId, target => {
     const docs = target.getAllSync<SyncDocRow>(
-      `SELECT id, imageUri, documentType, issuer, referenceMonth, cnpj, cpf, totalAmountCents, dueDate, boletoLine, ocrText, pixKey,
+      `SELECT id, imageUri, documentType, issuer, referenceMonth, cnpj, cpf, totalAmountCents, dueDate, boletoLine, ocrText, pixKey, observacao,
               isPaid, paymentDate, createdAt, updatedAt, paymentUpdatedAt, deletedAt, contentDirty, paymentDirty
        FROM documents`
     ) ?? [];
@@ -463,18 +497,52 @@ export function loadSyncSnapshot(profileId: string): SyncSnapshot {
   });
 }
 
+type LocalState = { imageUri: string | null; updatedAt: string; paymentUpdatedAt: string };
+
 // Grava o resultado de uma rodada. Conteúdo não mexe no pagamento, e o contrário também.
-export function commitSync(profileId: string, commit: SyncCommit): void {
+// snapshot = o estado que a rodada leu. A pessoa pode ter editado uma conta enquanto a rede respondia:
+// o que mudou desde então continua marcado para enviar e só perde para algo mais novo da nuvem.
+export function commitSync(profileId: string, commit: SyncCommit, snapshot: SyncSnapshot): void {
+  const seenDocs = new Map(snapshot.documents.map(d => [d.id, d]));
+  const seenLearned = new Map(snapshot.learned.map(d => [d.pattern, d]));
   withProfileDb(profileId, target => {
+    // Como cada conta estava no banco antes de esta gravação começar
+    const current = new Map<string, LocalState | null>();
+    const readCurrent = (id: string) => {
+      if (!current.has(id)) {
+        const row = target.getFirstSync<{ imageUri: string | null; createdAt: string; updatedAt: string | null; paymentUpdatedAt: string | null }>(
+          'SELECT imageUri, createdAt, updatedAt, paymentUpdatedAt FROM documents WHERE id = ?', id,
+        );
+        current.set(id, row ? {
+          imageUri: row.imageUri || '',
+          updatedAt: row.updatedAt || row.createdAt,
+          paymentUpdatedAt: row.paymentUpdatedAt || row.createdAt,
+        } : null);
+      }
+      return current.get(id) ?? null;
+    };
+    // A versão deste celular mudou durante a rodada e não é mais antiga que a da nuvem
+    const localWins = (id: string, field: 'updatedAt' | 'paymentUpdatedAt', incomingAt: string) => {
+      const now = readCurrent(id);
+      return !!now && now[field] !== seenDocs.get(id)?.[field] && !isAfter(incomingAt, now[field]);
+    };
+    const samePhoto = (id: string) => readCurrent(id)?.imageUri === (seenDocs.get(id)?.imageUri ?? '');
+    for (const { id } of [...commit.contents, ...commit.payments, ...commit.images]) readCurrent(id);
+
     const run = (sql: string, ...args: (string | number | null)[]) => {
       target.runSync(sql, ...args);
     };
     try {
       target.execSync('BEGIN');
       for (const doc of commit.contents) {
+        if (localWins(doc.id, 'updatedAt', doc.updatedAt)) {
+          // Fica a edição local, mas a foto baixada nesta rodada é aproveitada
+          if (doc.imageUri && samePhoto(doc.id)) run('UPDATE documents SET imageUri = ? WHERE id = ?', doc.imageUri, doc.id);
+          continue;
+        }
         run(
-          `INSERT INTO documents (id, imageUri, documentType, issuer, referenceMonth, cnpj, cpf, totalAmountCents, dueDate, boletoLine, ocrText, pixKey, isPaid, paymentDate, createdAt, updatedAt, paymentUpdatedAt, deletedAt, contentDirty, paymentDirty)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, 0, 0)
+          `INSERT INTO documents (id, imageUri, documentType, issuer, referenceMonth, cnpj, cpf, totalAmountCents, dueDate, boletoLine, ocrText, pixKey, observacao, isPaid, paymentDate, createdAt, updatedAt, paymentUpdatedAt, deletedAt, contentDirty, paymentDirty)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, 0, 0)
            ON CONFLICT(id) DO UPDATE SET
              imageUri = COALESCE(?, documents.imageUri),
              documentType = excluded.documentType,
@@ -487,16 +555,18 @@ export function commitSync(profileId: string, commit: SyncCommit): void {
              boletoLine = excluded.boletoLine,
              ocrText = excluded.ocrText,
              pixKey = excluded.pixKey,
+             observacao = excluded.observacao,
              createdAt = excluded.createdAt,
              updatedAt = excluded.updatedAt,
              deletedAt = excluded.deletedAt,
              contentDirty = 0`,
           doc.id, doc.imageUri ?? '', doc.documentType, doc.issuer, doc.referenceMonth, doc.cnpj, doc.cpf,
-          doc.totalAmountCents, doc.dueDate, doc.boletoLine, doc.ocrText, doc.pixKey ?? null, doc.createdAt, doc.updatedAt, doc.updatedAt, doc.deletedAt,
+          doc.totalAmountCents, doc.dueDate, doc.boletoLine, doc.ocrText, doc.pixKey ?? null, doc.observacao ?? null, doc.createdAt, doc.updatedAt, doc.updatedAt, doc.deletedAt,
           doc.imageUri,
         );
       }
       for (const pay of commit.payments) {
+        if (localWins(pay.id, 'paymentUpdatedAt', pay.paymentUpdatedAt)) continue;
         const exists = target.getFirstSync<{ id: string }>('SELECT id FROM documents WHERE id = ?', pay.id);
         if (!exists) {
           run(
@@ -512,6 +582,9 @@ export function commitSync(profileId: string, commit: SyncCommit): void {
         }
       }
       for (const item of commit.learned) {
+        const local = target.getFirstSync<{ updatedAt: string | null }>('SELECT updatedAt FROM learned_categories WHERE pattern = ?', item.pattern);
+        const localAt = local?.updatedAt || '';
+        if (local && localAt !== seenLearned.get(item.pattern)?.updatedAt && !isAfter(item.updatedAt, localAt)) continue;
         run('DELETE FROM learned_categories WHERE pattern = ? AND id <> ?', item.pattern, item.id);
         run(
           `INSERT INTO learned_categories (id, pattern, category, createdAt, updatedAt, deletedAt, dirty)
@@ -521,11 +594,19 @@ export function commitSync(profileId: string, commit: SyncCommit): void {
         );
       }
       for (const image of commit.images) {
-        run('UPDATE documents SET imageUri = ? WHERE id = ?', image.imageUri, image.id);
+        if (samePhoto(image.id)) run('UPDATE documents SET imageUri = ? WHERE id = ?', image.imageUri, image.id);
       }
-      for (const id of commit.clearContent) run('UPDATE documents SET contentDirty = 0 WHERE id = ?', id);
-      for (const id of commit.clearPayment) run('UPDATE documents SET paymentDirty = 0 WHERE id = ?', id);
-      for (const id of commit.clearLearned) run('UPDATE learned_categories SET dirty = 0 WHERE id = ?', id);
+      // Só deixa de estar pendente a versão que foi enviada de fato
+      for (const id of commit.clearContent) {
+        run("UPDATE documents SET contentDirty = 0 WHERE id = ? AND COALESCE(NULLIF(updatedAt, ''), createdAt) = ?", id, seenDocs.get(id)?.updatedAt ?? null);
+      }
+      for (const id of commit.clearPayment) {
+        run("UPDATE documents SET paymentDirty = 0 WHERE id = ? AND COALESCE(NULLIF(paymentUpdatedAt, ''), createdAt) = ?", id, seenDocs.get(id)?.paymentUpdatedAt ?? null);
+      }
+      for (const id of commit.clearLearned) {
+        const sent = snapshot.learned.find(d => d.id === id);
+        run("UPDATE learned_categories SET dirty = 0 WHERE id = ? AND COALESCE(updatedAt, '') = ?", id, sent?.updatedAt ?? null);
+      }
       if (commit.cursor) run('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)', 'cursor', commit.cursor);
       for (const [key, value] of Object.entries(commit.meta)) {
         if (value === null) run('DELETE FROM sync_meta WHERE key = ?', key);
@@ -557,21 +638,34 @@ export function resetSyncState(profileId: string): void {
 }
 
 
-// Atualiza um documento existente (usado na edição)
+// Atualiza um documento existente (usado na edição). Sem data de pagamento, a conta fica pendente, mas a
+// data antiga continua guardada, como em togglePaidStatus. O pagamento só é marcado para envio se mudou:
+// corrigir o valor não pode desfazer o "pago" que outra pessoa registrou.
 export function updateDocument(id: string, imageUri: string, ocrText: string, fields: ExtractedFields, paymentDate?: string | null, observacao?: string | null): void {
   const now = new Date().toISOString();
   const isPaid = paymentDate ? 1 : 0;
+  const paid = paymentDate || null;
+  const paymentChanged = '(isPaid IS NOT ? OR (? IS NOT NULL AND paymentDate IS NOT ?))';
   db.runSync(
     `UPDATE documents SET 
       imageUri = ?, documentType = ?, issuer = ?, referenceMonth = ?, cnpj = ?, cpf = ?, 
       totalAmountCents = ?, dueDate = ?, boletoLine = ?, ocrText = ?, pixKey = ?, observacao = ?, 
-      isPaid = ?, paymentDate = ?, paymentUpdatedAt = ?, updatedAt = ?, contentDirty = 1, paymentDirty = 1
+      paymentUpdatedAt = CASE WHEN ${paymentChanged} THEN ? ELSE paymentUpdatedAt END,
+      paymentDirty = CASE WHEN ${paymentChanged} THEN 1 ELSE paymentDirty END,
+      isPaid = ?, paymentDate = COALESCE(?, paymentDate), updatedAt = ?, contentDirty = 1
      WHERE id = ?`,
     imageUri, fields.documentType || null, fields.issuer || null, fields.referenceMonth || null,
     fields.cnpj || null, fields.cpf || null, fields.totalAmountCents || null, fields.dueDate || null,
-    fields.boletoLine || null, ocrText || null, fields.pixKey || null, observacao || null, isPaid, paymentDate || null, now, now, id
+    fields.boletoLine || null, ocrText || null, fields.pixKey || null, observacao || null,
+    isPaid, paid, paid, now, isPaid, paid, paid, isPaid, paid, now, id
   );
 }
+
+// Troca ou remove só a foto: não mexe nos campos nem no pagamento
+export function updateDocumentImage(id: string, imageUri: string): void {
+  db.runSync('UPDATE documents SET imageUri = ?, updatedAt = ?, contentDirty = 1 WHERE id = ?', imageUri, new Date().toISOString(), id);
+}
+
 // Cria uma copia da conta para o mes seguinte (ex: Giga Mais de Dezembro)
 export function duplicateDocumentForNextMonth(id: string): string | null {
   const doc = getDocumentById(id);

@@ -14,8 +14,8 @@ describe('Banco local (SQL real)', () => {
     db.initDatabase();
   });
 
-  it('migra um banco v1 para a v2 sem perder dados', () => {
-    expect(raw().getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version).toBe(2);
+  it('migra um banco v1 para a atual sem perder dados', () => {
+    expect(raw().getFirstSync<{ user_version: number }>('PRAGMA user_version')!.user_version).toBe(4);
     const tabelas = raw().getAllSync<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table'");
     expect(tabelas.map(t => t.name)).toContain('documents');
     expect(tabelas.map(t => t.name)).toContain('learned_categories');

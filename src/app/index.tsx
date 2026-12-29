@@ -12,6 +12,8 @@ import { getCurrentProfile } from '../db/database';
 import { Profile, canEdit, getProfile, listProfiles } from '../db/profiles';
 import { ROLE_LABELS } from '../sync/roles';
 import { AccountBadge } from '../components/AccountBadge';
+import { NotificationNotice } from '../components/NotificationNotice';
+import { backfillReminders } from '../utils/notifications';
 import { loadAccount } from '../sync/loadAccount';
 import type { LocalAccountStatus } from '../sync/account';
 import { accountBadgeState } from '../sync/badge';
@@ -24,6 +26,7 @@ export default function HomeScreen() {
     if (listProfiles().length === 0) {
       router.replace('/onboarding');
     }
+    backfillReminders().catch(e => console.warn('Lembretes', e));
   }, []);
 
   const theme = useTheme();
@@ -106,6 +109,7 @@ export default function HomeScreen() {
       </View>
 
       <View style={styles.content}>
+        <NotificationNotice onlyWithBills />
         <MaterialCommunityIcons name="radar" size={64} color={theme.colors.primary} style={styles.icon} />
         <Text style={styles.title}>{APP_NAME.toUpperCase()}</Text>
         <Text style={styles.subtitle}>Monitore, digitalize e organize suas contas.</Text>

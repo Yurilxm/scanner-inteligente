@@ -2,6 +2,18 @@
 
 Mudanças da branch `fix/extracao-e-dados` em relação à `main`, agrupadas por área. Os números de testes indicam o total que passava em cada etapa; hoje são **323 testes** (62 suítes), com lint e typecheck limpos e `expo-doctor` 19/20 (27 pacotes em patch/minor desatualizados, não quebram).
 
+## Versão 1.3 (Dez 2026) — Correções críticas da auditoria
+
+- **Edição de conta escaneada**: não refaz mais o OCR (os campos vêm do banco) e "Cancelar" não apaga a foto da conta salva.
+- **Pagamento**: conta desmarcada não volta a ficar paga ao editar ou mexer na foto; corrigir o conteúdo não reenvia o pagamento.
+- **Tela Conta**: fim do laço de sincronização. **Mudança de comportamento:** gavetas que estão só no celular não vão mais para a nuvem sozinhas; é preciso tocar em "Ativar".
+- **Sincronização**: uma rodada por vez em cada gaveta; edição feita durante a rodada continua pendente e sobe na seguinte.
+- **Observação**: vai para a nuvem (cifrada) e acompanha a conta ao mover de gaveta. As já existentes sobem uma vez após a atualização (banco na versão 4).
+- **Lembretes**: valem para todas as gavetas, inclusive contas vindas da nuvem; aviso na tela inicial e em Lembretes quando o Android bloqueia as notificações; mudar os ajustes refaz os já agendados.
+- Bancos parados na versão 1 voltam a abrir.
+
+---
+
 ## Versão 1.2 (Dez 2026) — Correções de infraestrutura, testes e lint
 
 ### GitHub Actions / Supabase Keepalive

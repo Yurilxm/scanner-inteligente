@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { View, Text, Image, Pressable, ScrollView, Modal, TextInput, BackHandler, Alert } from 'react-native';
 import { useLocalSearchParams, router, useNavigation } from 'expo-router';
-import { getCurrentProfile, getDocumentById, deleteDocumentById, moveDocumentToProfile, togglePaidStatus, updateDocumentIssuer, duplicateDocumentForNextMonth, SavedDocument, updateDocument } from '../db/database';
+import { getCurrentProfile, getDocumentById, deleteDocumentById, moveDocumentToProfile, togglePaidStatus, updateDocumentIssuer, duplicateDocumentForNextMonth, SavedDocument, updateDocumentImage } from '../db/database';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { scheduleActiveSync } from '../sync/schedule';
@@ -86,7 +86,7 @@ export default function DetalhesScreen() {
       await FileSystem.copyAsync({ from: result.assets[0].uri, to: newUri });
 
       // Atualiza no banco
-      updateDocument(doc.id, newUri, doc.ocrText || '', doc, doc.paymentDate, doc.observacao);
+      updateDocumentImage(doc.id, newUri);
       setDoc({ ...doc, imageUri: newUri });
       setToastMsg('Foto adicionada!');
     } catch {
@@ -105,7 +105,7 @@ export default function DetalhesScreen() {
         if (file.exists) file.delete();
       }
     } catch {}
-    updateDocument(doc.id, '', doc.ocrText || '', doc, doc.paymentDate, doc.observacao);
+    updateDocumentImage(doc.id, '');
     setDoc({ ...doc, imageUri: '' });
     setToastMsg('Foto removida.');
     setRemovePhotoVisible(false);
@@ -254,14 +254,7 @@ export default function DetalhesScreen() {
                 boletoLine: doc.boletoLine,
                 pixKey: doc.pixKey,
               });
-              router.push({ 
-                pathname: '/revisao', 
-                params: { 
-                  editId: doc.id,
-                  editPaymentDate: doc.paymentDate || '',
-                  editObservacao: doc.observacao || ''
-                } 
-              });
+              router.push({ pathname: '/revisao', params: { editId: doc.id } });
             }}
             style={styles.backButton}
           >

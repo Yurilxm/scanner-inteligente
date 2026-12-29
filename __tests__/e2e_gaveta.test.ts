@@ -326,3 +326,102 @@ describe('Gaveta compartilhada: processo completo com dois celulares', () => {
     expect(editor.gavetaAvisos().some(t => t.startsWith('Yuri'))).toBe(false);
   });
 });
+
+describe('Regressões da auditoria (C4 a C7)', () => {
+  const pause = () => new Promise(resolve => setTimeout(resolve, 5));
+
+  async function sharedByTwoPhones(suffix: string) {
+    // A mesma pessoa em dois celulares: o segundo recebe a gaveta pela nuvem
+    const user = { id: `u-reg-${suffix}`, email: `${suffix}@teste.dev`, name: 'Ana' };
+    const first = phone(user);
+    await first.ready();
+    first.use();
+    const gaveta = first.profiles.createProfile({ name: `Casa ${suffix}`, color: '#4f8cff', icon: 'home' });
+    first.db.changeProfile(gaveta);
+    return { user, first, gaveta };
+  }
+
+  it('C5: edição feita durante a sincronização continua pendente e sobe na rodada seguinte', async () => {
+    const { first, gaveta } = await sharedByTwoPhones('c5');
+    const id = first.db.saveDocument('', 'x', boleto('ENEL', 100, '2099-01-10'));
+    await first.engine.enableProfileSync(gaveta);
+    first.db.updateDocumentIssuer(id, 'PRIMEIRA');
+    await pause();
+
+    const push = mockServer.remote.push;
+    let during: Promise<unknown> | null = null;
+    const spy = jest.spyOn(mockServer.remote, 'push').mockImplementationOnce(async (vaultId, rows) => {
+      first.db.updateDocumentIssuer(id, 'DURANTE'); // a pessoa edita enquanto a rede responde
+      first.db.togglePaidStatus(id, 0, '2026-12-01');
+      during = first.engine.syncProfile(gaveta); // e a tela pede outra sincronização
+      return push(vaultId, rows);
+    });
+    await first.engine.syncProfile(gaveta);
+    expect(first.db.getDocumentById(id)).toMatchObject({ issuer: 'DURANTE', isPaid: 1, contentDirty: 1, paymentDirty: 1 });
+
+    await during;
+    expect(spy).toHaveBeenCalledTimes(2); // esperou a primeira terminar e enviou a edição
+    expect(first.db.getDocumentById(id)).toMatchObject({ issuer: 'DURANTE', isPaid: 1, contentDirty: 0, paymentDirty: 0 });
+    spy.mockRestore();
+  });
+
+  it('C7: a observação chega ao outro celular, e apagá-la também', async () => {
+    const { user, first, gaveta } = await sharedByTwoPhones('c7');
+    const id = first.db.saveDocument('', 'x', boleto('ENEL', 100, '2099-01-10'), null, 'pagar no débito');
+    await first.engine.enableProfileSync(gaveta);
+
+    // Outro celular com a mesma frase: copia a chave guardada pelo primeiro
+    const second = phone(user);
+    await second.secure.setItemAsync(`control.phrase.${user.id}`, await first.secure.getItemAsync(`control.phrase.${user.id}`));
+    second.use();
+    await second.engine.syncAllProfiles();
+    const copy = second.profiles.listProfiles().find((p: { vaultId: string | null }) => p.vaultId);
+    second.db.changeProfile(copy.id);
+    expect(second.db.getDocumentById(id)).toMatchObject({ observacao: 'pagar no débito' });
+
+    await pause();
+    const doc = first.db.getDocumentById(id);
+    first.db.updateDocument(id, '', 'x', doc, null, null);
+    first.use();
+    await first.engine.syncProfile(gaveta);
+    second.use();
+    await second.engine.syncProfile(copy.id);
+    expect(second.db.getDocumentById(id).observacao).toBeNull();
+  });
+
+  it('C6: conta que chega numa gaveta que não está aberta também ganha lembrete', async () => {
+    const { user, first, gaveta } = await sharedByTwoPhones('c6');
+    const id = first.db.saveDocument('', 'x', boleto('ENEL', 100, '2099-01-10'));
+    await first.engine.enableProfileSync(gaveta);
+
+    const second = phone(user);
+    await second.secure.setItemAsync(`control.phrase.${user.id}`, await first.secure.getItemAsync(`control.phrase.${user.id}`));
+    const open = second.profiles.createProfile({ name: 'Outra', color: '#000', icon: 'home' });
+    second.db.changeProfile(open);
+    second.use();
+    await second.engine.syncAllProfiles();
+    const copy = second.profiles.listProfiles().find((p: { vaultId: string | null }) => p.vaultId);
+    expect(copy.id).not.toBe(second.db.getCurrentProfile());
+    const reminders = (second.notifications.scheduleNotificationAsync as jest.Mock).mock.calls
+      .map(c => c[0].content.data).filter(data => data.docId === id);
+    expect(reminders).toEqual([{ docId: id, profile: copy.id }]);
+  });
+
+  it('C4: pedidos simultâneos criam um cofre só e nenhuma gaveta repetida', async () => {
+    const { user, first, gaveta } = await sharedByTwoPhones('c4');
+    await Promise.all([
+      first.engine.enableProfileSync(gaveta),
+      first.engine.enableProfileSync(gaveta),
+      first.engine.syncAllProfiles(),
+    ]);
+    expect(await mockServer.remote.listMine(user.id)).toHaveLength(1);
+    expect(first.profiles.listProfiles().filter((p: { vaultId: string | null }) => p.vaultId)).toHaveLength(1);
+  });
+
+  it('C4: abrir a Conta não envia gaveta que está só neste celular', async () => {
+    const { user, first, gaveta } = await sharedByTwoPhones('c4b');
+    await first.engine.refreshFromCloud();
+    expect(first.profiles.getProfile(gaveta).vaultId).toBeNull();
+    expect(await mockServer.remote.listMine(user.id)).toHaveLength(0);
+  });
+});

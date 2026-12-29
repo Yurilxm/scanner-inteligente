@@ -7,6 +7,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ScannerBackground } from '../components/ScannerBackground';
 import { InviteInbox } from '../components/InviteInbox';
 import { GavetaPending } from '../components/GavetaPending';
+import { NotificationNotice } from '../components/NotificationNotice';
 import { makeStyles, useTheme } from '../theme';
 import { getCurrentProfile, getDocumentById, listPendingDocuments, PendingDocument } from '../db/database';
 import { appSetting } from '../utils/perfil';
@@ -73,6 +74,7 @@ export default function LembretesScreen() {
 
   const header = (
     <View>
+      <NotificationNotice />
       <InviteInbox />
       <GavetaPending />
       {!enabled && (

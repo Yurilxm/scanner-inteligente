@@ -16,6 +16,7 @@ export type DocumentPayload = {
   boletoLine: string | null;
   ocrText: string | null;
   pixKey?: string | null;
+  observacao?: string | null; // ausente = enviado por uma versão do app que não sincronizava a observação
   createdAt: string;
   updatedAt: string;
   hasPhoto: boolean;
@@ -68,6 +69,7 @@ export type SyncDocument = {
   boletoLine: string | null;
   ocrText: string | null;
   pixKey?: string | null;
+  observacao?: string | null;
   isPaid: number;
   paymentDate: string | null;
   createdAt: string;
@@ -110,6 +112,7 @@ export type ContentWrite = {
   boletoLine: string | null;
   ocrText: string | null;
   pixKey?: string | null;
+  observacao?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -229,6 +232,7 @@ function contentOf(doc: SyncDocument, hasPhoto: boolean): DocumentPayload {
     boletoLine: doc.boletoLine,
     ocrText: doc.ocrText,
     pixKey: doc.pixKey ?? null,
+    observacao: doc.observacao ?? null,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
     hasPhoto,
@@ -381,6 +385,7 @@ function stubDocument(id: string, at: string): SyncDocument {
     boletoLine: null,
     ocrText: null,
     pixKey: null,
+    observacao: null,
     isPaid: 0,
     paymentDate: null,
     createdAt: at,
@@ -403,6 +408,8 @@ function fillContent(doc: SyncDocument, content: DocumentPayload) {
   doc.boletoLine = content.boletoLine;
   doc.ocrText = content.ocrText;
   doc.pixKey = content.pixKey ?? null;
+  // App antigo não manda a observação: mantém a deste celular em vez de apagar
+  if (content.observacao !== undefined) doc.observacao = content.observacao;
   doc.createdAt = content.createdAt || doc.createdAt;
   doc.updatedAt = content.updatedAt;
   doc.deletedAt = null;
@@ -422,6 +429,7 @@ function contentWrite(doc: SyncDocument, imageUri: string | null): ContentWrite 
     boletoLine: doc.boletoLine,
     ocrText: doc.deletedAt ? null : doc.ocrText,
     pixKey: doc.pixKey ?? null,
+    observacao: doc.observacao ?? null,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
     deletedAt: doc.deletedAt,

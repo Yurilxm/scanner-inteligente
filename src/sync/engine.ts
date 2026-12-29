@@ -140,7 +140,30 @@ export class RemovedFromVault extends Error {
   }
 }
 
-export async function syncProfile(profileId: string) {
+// Uma rodada por vez em cada gaveta: em paralelo, um envio antigo podia chegar depois do novo e
+// deixar a versão velha na nuvem. Quem pede durante uma rodada espera a seguinte, que já lê a edição.
+type Round = ReturnType<typeof runProfileRound>;
+const rounds = new Map<string, { running: Round; next: Round | null }>();
+
+export function syncProfile(profileId: string): Round {
+  const current = rounds.get(profileId);
+  if (!current) return startRound(profileId);
+  current.next ??= current.running.catch(() => null).then(() => startRound(profileId));
+  return current.next;
+}
+
+function startRound(profileId: string): Round {
+  const entry: { running: Round; next: Round | null } = {
+    running: runProfileRound(profileId).finally(() => {
+      if (!entry.next) rounds.delete(profileId);
+    }),
+    next: null,
+  };
+  rounds.set(profileId, entry);
+  return entry.running;
+}
+
+async function runProfileRound(profileId: string) {
   const profile = getProfile(profileId);
   if (!profile?.vaultId) return null;
   if (!isSupabaseConfigured()) return null;
@@ -175,17 +198,20 @@ export async function syncProfile(profileId: string) {
     remote,
     photos,
   });
-  if (shouldCommit(commit, snapshot.cursor)) commitSync(profileId, commit);
+  if (shouldCommit(commit, snapshot.cursor)) commitSync(profileId, commit, snapshot);
   // Depois de gravar as contas: a fila de revisão confere se cada conta nova já está neste celular
   try {
     await syncMembersAndActivity(profile, vaultId, allKeys(opened.stored), session.user.id);
   } catch (e) {
     console.warn('Membros da gaveta', e);
   }
-  if (profileId === getCurrentProfile()) {
-    for (const item of report.reminders) {
+  // Toda gaveta tem lembrete, não só a aberta. Falha num aviso não invalida a sincronização
+  for (const item of report.reminders) {
+    try {
       if (item.deleted) await cancelDueDateReminders(item.id);
-      else await syncDueDateReminders(item);
+      else await syncDueDateReminders(item, profileId);
+    } catch (e) {
+      console.warn('Lembrete da conta sincronizada', e);
     }
   }
   return report;
@@ -195,11 +221,25 @@ export async function syncActiveProfile() {
   return syncProfile(getCurrentProfile());
 }
 
+// Criar um cofre e trazer os que existem não podem se cruzar: o cofre recém-criado, ainda sem ligação
+// com a gaveta, seria trazido como uma gaveta repetida; e dois pedidos criariam dois cofres.
+let vaultQueue: Promise<unknown> = Promise.resolve();
+function oneVaultChangeAtATime<T>(change: () => Promise<T>): Promise<T> {
+  const result = vaultQueue.then(change);
+  vaultQueue = result.catch(() => undefined);
+  return result;
+}
+
 // Cria o cofre deste perfil (se ainda não existir) e envia o que já está no celular.
 export async function enableProfileSync(profileId: string) {
+  await oneVaultChangeAtATime(() => createVaultFor(profileId));
+  return syncProfile(profileId);
+}
+
+async function createVaultFor(profileId: string): Promise<void> {
   const profile = getProfile(profileId);
   if (!profile) throw new Error('Gaveta não encontrada.');
-  if (profile.vaultId) return syncProfile(profileId);
+  if (profile.vaultId) return;
   if (profile.role !== 'owner' && profile.role !== 'editor') {
     throw new Error('Esta gaveta só pode ir para a nuvem por quem pode editá-la.');
   }
@@ -217,7 +257,6 @@ export async function enableProfileSync(profileId: string) {
   });
   await saveVaultKey(userId, vaultId, { version, key });
   linkProfileVault(profileId, vaultId, 'owner');
-  return syncProfile(profileId);
 }
 
 // Cria o perfil local de um cofre (gaveta própria vinda de outro celular, ou compartilhada)
@@ -255,7 +294,11 @@ export function findDetachedCopy(meta: VaultMeta): Profile | null {
 }
 
 // No segundo celular, traz os perfis que esta conta já tem na nuvem.
-export async function adoptRemoteVaults(): Promise<number> {
+export function adoptRemoteVaults(): Promise<number> {
+  return oneVaultChangeAtATime(adoptVaults);
+}
+
+async function adoptVaults(): Promise<number> {
   if (!isSupabaseConfigured()) return 0;
   const session = await currentSession();
   if (!session) return 0;
@@ -302,6 +345,13 @@ export function syncAllProfiles() {
     allSyncInFlight = runAllProfiles().finally(() => { allSyncInFlight = null; });
   }
   return allSyncInFlight;
+}
+
+// Tela Conta: traz o perfil da pessoa e as gavetas que já estão na nuvem. Gaveta que está só neste
+// celular continua assim até a pessoa tocar em "Ativar".
+export async function refreshFromCloud() {
+  await loadProfileFromCloud().catch(e => console.warn('Perfil da nuvem', e));
+  return syncAllProfiles();
 }
 
 async function runAllProfiles() {
